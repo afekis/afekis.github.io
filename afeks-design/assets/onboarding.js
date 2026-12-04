@@ -1,12 +1,13 @@
 // Birinchi kirishdan keyin: "Promo-kodingiz bormi?" (o'tkazib yuborish mumkin)
 import { h, icon, state, sb, saveSettings, loadProfile, displayName } from "./core.js";
 import { renderSidebar } from "./shell.js";
+import { notifications } from "./notify.js";
 
 let shown = false;
 export function onboarding() {
   if (shown || state.settings.onboarded || document.querySelector(".onb")) return;
   shown = true;
-  const done = async () => { bg.remove(); await saveSettings({ onboarded: true }); };
+  const done = async () => { bg.remove(); await saveSettings({ onboarded: true }); notifications(); };
   const code = h("input", { class: "input", placeholder: "PROMO-KOD", autocomplete: "off", style: { textTransform: "uppercase", textAlign: "center", fontSize: "18px", letterSpacing: ".08em" }, "aria-label": "Promo-kod" });
   const msg = h("div", {});
   const btn = h("button", { class: "btn primary lg", type: "submit", style: { width: "100%" } }, icon("gift"), "Faollashtirish");

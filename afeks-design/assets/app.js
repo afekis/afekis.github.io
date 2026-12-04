@@ -9,7 +9,7 @@ import { slidesStudio, publicDeck } from "./slides.js";
 import { onboarding } from "./onboarding.js";
 import { assignmentsView } from "./assign.js";
 import { settingsView } from "./settings.js";
-import { adminView } from "./admin.js";
+import { notifications } from "./notify.js";
 
 applyTheme();
 
@@ -21,7 +21,7 @@ const authed = (fn) => async (...a) => {
   if (!state.user) { go("/login"); return; }
   if (state.profile?.banned) { $("#app").innerHTML = '<div class="sec"><h1>Akkaunt bloklangan</h1><p class="muted">Savollar uchun: Telegram @amirhonsh</p></div>'; return; }
   const out = await fn(...a);
-  if (!state.settings.onboarded) onboarding();
+  if (!state.settings.onboarded) onboarding(); else notifications();
   return out;
 };
 
@@ -37,7 +37,7 @@ route(/^\/video$/, authed(() => videoStudio()));
 route(/^\/slides(?:\/([\w-]+))?$/, authed((id) => slidesStudio(id)));
 route(/^\/assignments(?:\/([\w-]+))?$/, authed((id) => assignmentsView(id)));
 route(/^\/settings(?:\/([\w-]+))?$/, authed((t) => settingsView(t ?? "general")));
-route(/^\/admin(?:\/(\w+))?$/, authed((t) => adminView(t ?? "overview")));
+route(/^\/admin(?:\/(\w+))?$/, () => go("/app"));
 
 async function onSession(session) {
   state.session = session;

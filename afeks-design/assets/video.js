@@ -37,7 +37,7 @@ export async function videoStudio() {
 
 // ---------------------------------------------------------------- MOTION
 function motionTab(root) {
-  const opts = { scenes: 6, aspect: "16:9", language: "o‘zbek (lotin)", style: "zamonaviy, dinamik", voice: state.settings.voice ?? "Kore", withVoice: true };
+  const opts = { scenes: 6, aspect: "16:9", language: "o‘zbek (lotin)", style: "zamonaviy, dinamik", voice: state.settings.voice ?? "Kore", withVoice: true, mode: "image", ask: true };
   const topic = h("textarea", { class: "gamma-input", rows: "2", placeholder: "Video nima haqida? Masalan: yangi qahvaxona ochilishi uchun 30 soniyalik Reels" });
   topic.value = sessionStorage.getItem("afeks-video-topic") ?? "";
   sessionStorage.removeItem("afeks-video-topic");
@@ -50,20 +50,46 @@ function motionTab(root) {
     e.preventDefault();
     if (!topic.value.trim()) return topic.focus();
     btn.disabled = true;
-    work.replaceChildren(h("div", { class: "loading-box" }, h("div", { class: "spinner" }), h("span", {}, "Ssenariy yozilmoqda…")));
     try {
-      const d = await api("motion-script", { prompt: topic.value, scenes: opts.scenes, aspect: opts.aspect, language: opts.language, style: opts.style });
+      let answers = [];
+      if (opts.ask) {
+        work.replaceChildren(h("div", { class: "loading-box" }, h("div", { class: "spinner" }), h("span", {}, "Bir nechta savol tayyorlanmoqda…")));
+        const { questions } = await api("video-questions", { prompt: topic.value }).catch(() => ({ questions: [] }));
+        if (questions?.length) { answers = await askQuestions(work, questions); if (!answers) { work.replaceChildren(); return; } }
+      }
+      work.replaceChildren(h("div", { class: "loading-box" }, h("div", { class: "spinner" }), h("span", {}, "Ssenariy yozilmoqda…")));
+      const d = await api("motion-script", { prompt: topic.value, scenes: opts.scenes, aspect: opts.aspect, language: opts.language, style: opts.style, mode: opts.mode, answers });
       storyboard(work, d.script, opts);
     } catch (er) { work.replaceChildren(h("div", { class: "notice bad" }, er.message)); needCredits(er); }
     finally { btn.disabled = false; }
   } }, topic,
     h("div", { class: "row", style: { gap: "8px" } },
+      h("div", { class: "seg" }, ...(() => { const b = [["image", "Rasmli"], ["text", "Matnli (kinetik)"]].map(([v, l]) => h("button", { type: "button", class: v === opts.mode ? "on" : "", onclick: (e) => { opts.mode = v; b.forEach((x) => x.classList.remove("on")); e.currentTarget.classList.add("on"); } }, l)); return b; })()),
+      h("label", { class: "tool-toggle on", title: "Boshlashdan oldin AI aniqlashtiruvchi savollar beradi", onclick: (e) => { e.preventDefault(); opts.ask = !opts.ask; e.currentTarget.classList.toggle("on", opts.ask); } }, h("span", {}, "Savollar")),
       h("select", { class: "pill-sel", "aria-label": "Sahnalar", onchange: (e) => (opts.scenes = +e.target.value) }, [4, 5, 6, 8, 10].map((n) => h("option", { value: n, selected: n === opts.scenes }, `${n} sahna`))),
       h("select", { class: "pill-sel", "aria-label": "Format", onchange: (e) => (opts.aspect = e.target.value) }, [["16:9", "16:9 YouTube"], ["9:16", "9:16 Reels/TikTok"], ["1:1", "1:1 Post"]].map(([v, l]) => h("option", { value: v }, l))),
       h("select", { class: "pill-sel", "aria-label": "Til", onchange: (e) => (opts.language = e.target.value) }, ["o‘zbek (lotin)", "o‘zbek (kirill)", "rus", "ingliz"].map((l) => h("option", {}, l))),
       h("select", { class: "pill-sel", "aria-label": "Uslub", onchange: (e) => (opts.style = e.target.value) }, ["zamonaviy, dinamik", "kinematik, dramatik", "minimal, toza", "yorqin, quvnoq", "korporativ, ishonchli", "hashamatli, oltin"].map((l) => h("option", {}, l))),
       voiceSel, h("span", { class: "spacer" }), btn));
   root.append(form, h("div", { class: "quick" }, IDEAS.map((t) => h("button", { type: "button", class: "chip", onclick: () => { topic.value = t; topic.focus(); } }, t))), work);
+}
+
+/** Claude kabi: boshlashdan oldin 3 ta aniqlashtiruvchi savol (variantlar + o'z javobi). */
+function askQuestions(root, questions) {
+  return new Promise((res) => {
+    const ans = questions.map(() => "");
+    const cards = questions.map((q, i) => {
+      const custom = h("input", { class: "input sm", placeholder: "Yoki o‘zingiz yozing…", oninput: (e) => { ans[i] = e.target.value; chips.forEach((c) => c.classList.remove("on")); } });
+      const chips = (q.options ?? []).map((o) => h("button", { type: "button", class: "chip", onclick: (e) => { ans[i] = o; custom.value = ""; chips.forEach((c) => c.classList.remove("on")); e.currentTarget.classList.add("on"); } }, o));
+      return h("div", { class: "q-card" }, h("b", {}, `${i + 1}. ${q.q}`), h("div", { class: "row", style: { gap: "6px" } }, chips), custom);
+    });
+    root.replaceChildren(h("div", { class: "card col q-wrap" },
+      h("div", { class: "row" }, h("b", { class: "grow", style: { fontSize: "17px" } }, "Bir nechta savol — video aynan siz xohlagandek chiqishi uchun"), h("small", { class: "muted" }, "ixtiyoriy")),
+      ...cards,
+      h("div", { class: "row" }, h("button", { class: "btn ghost", type: "button", onclick: () => res(null) }, "Bekor qilish"), h("span", { class: "spacer" }),
+        h("button", { class: "btn", type: "button", onclick: () => res([]) }, "O‘tkazib yuborish"),
+        h("button", { class: "btn primary", type: "button", onclick: () => res(questions.map((q, i) => ({ q: q.q, a: ans[i] })).filter((x) => x.a)) }, icon("bolt"), "Davom etish"))));
+  });
 }
 
 function storyboard(root, script, opts) {
@@ -74,7 +100,7 @@ function storyboard(root, script, opts) {
   let pending = 0;
   const renderBtn = h("button", { class: "btn primary lg", type: "button", disabled: true }, icon("play"), "Videoni yig‘ish");
   const status = h("small", { class: "muted" });
-  const upd = () => { renderBtn.disabled = pending > 0; status.textContent = pending ? `Rasmlar chizilmoqda… (${pending} qoldi)` : "Hammasi tayyor — matnlarni tahrirlashingiz mumkin."; };
+  const upd = () => { renderBtn.disabled = pending > 0; status.textContent = pending ? `Rasmlar chizilmoqda… (${pending} qoldi)` : "Hammasi tayyor — matnlarni tahrirlashingiz mumkin, keyin “Videoni yig‘ish” ni bosing."; };
 
   const fetchImg = async (s, card) => {
     pending++; upd();
@@ -92,7 +118,21 @@ function storyboard(root, script, opts) {
     return el;
   };
   const queue = [];
-  scenes.forEach((s, i) => {
+  const textMode = opts.mode === "text";
+  const VIS = [["kinetic", "Kinetik so‘zlar"], ["split-words", "Rangli so‘zlar"], ["counter", "Raqam sanagich"], ["list", "Ro‘yxat"], ["quote", "Iqtibos"], ["logo", "Brend"], ["wave", "To‘lqin"]];
+  if (textMode) {
+    scenes.forEach((s, i) => {
+      s.visual = VIS.some(([v]) => v === s.visual) ? s.visual : VIS[i % VIS.length][0];
+      grid.append(h("div", { class: "scene-card" },
+        h("div", { class: "sc-img text-prev", style: { aspectRatio: asp, background: `radial-gradient(circle at 30% 30%, ${theme.accent}55, transparent 60%), ${theme.bg}`, color: theme.fg } }, h("span", { class: "sc-n" }, String(i + 1)), h("b", {}, s.number || s.title)),
+        h("label", { class: "field sm" }, "Sarlavha", field(s, "title")),
+        h("label", { class: "field sm" }, "Matn", field(s, "text")),
+        s.visual === "counter" ? h("label", { class: "field sm" }, "Raqam", field(s, "number")) : null,
+        h("label", { class: "field sm" }, "Diktor", field(s, "narration", "textarea")),
+        h("select", { class: "select sm", "aria-label": "Ko‘rinish", onchange: (e) => (s.visual = e.target.value) }, VIS.map(([v, l]) => h("option", { value: v, selected: v === s.visual }, l)))));
+    });
+  }
+  if (!textMode) scenes.forEach((s, i) => {
     s.animation = ANIMS.some(([a]) => a === s.animation) ? s.animation : "zoom-in";
     const upload = h("input", { type: "file", accept: "image/*", class: "hidden", onchange: async (e) => {
       const f = e.target.files[0]; if (!f) return;
@@ -114,8 +154,9 @@ function storyboard(root, script, opts) {
     grid.append(card);
     queue.push(() => fetchImg(s, card));
   });
+  if (textMode) { renderBtn.disabled = false; }
   // 3 tadan parallel
-  (async () => { const run = async () => { while (queue.length) await queue.shift()(); }; await Promise.all([run(), run(), run()]); })();
+  if (!textMode) (async () => { const run = async () => { while (queue.length) await queue.shift()(); }; await Promise.all([run(), run(), run()]); })();
 
   const canvas = h("canvas", { class: "motion-canvas", style: { aspectRatio: asp } });
   const bar = h("i", { style: { width: "0%" } });

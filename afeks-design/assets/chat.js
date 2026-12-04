@@ -1,6 +1,7 @@
 // Chat (Claude uslubida): fikrlash jarayoni, veb-qidiruv manbalari, ovozli suhbat
-import { h, icon, starLogo, state, sb, go, toast, md, api, apiStream, speech, Recorder, transcribe, displayName, saveSettings, canUse } from "./core.js";
+import { h, icon, starLogo, drawMark, PLAN_RANK, planOf, state, sb, go, toast, md, api, apiStream, speech, Recorder, transcribe, displayName, saveSettings, canUse } from "./core.js";
 import { shell, CAPS, MODELS, loadChats, renderSidebar, needCredits, upgradeModal } from "./shell.js";
+import { maybeAd } from "./notify.js";
 
 let ctrl = null;
 let chatId = null;
@@ -17,13 +18,14 @@ function modelButton() {
     const menu = h("div", { class: "menu", role: "menu", style: up ? { bottom: window.innerHeight - r.top + 6 + "px", right: Math.max(8, window.innerWidth - r.right) + "px" } : { top: r.bottom + 6 + "px", right: Math.max(8, window.innerWidth - r.right) + "px" } },
       MODELS.map((m) => {
         const ok = canUse(m.plan);
-        return h("button", { type: "button", role: "menuitem", onclick: async () => {
+        const locked = (PLAN_RANK[planOf()] ?? 0) < (PLAN_RANK[m.plan] ?? 0);
+        return h("button", { type: "button", role: "menuitem", class: locked ? "locked" : "", onclick: async () => {
           menu.remove();
           if (!ok) return upgradeModal(m);
           await saveSettings({ model: m.id }); btn.replaceWith(modelButton());
         } },
-          h("span", { class: "model-pick" }, h("b", {}, m.name, !ok ? h("span", { class: "plan-badge plan-" + m.plan, style: { marginLeft: "8px" } }, m.plan === "ultra" ? "Ultra" : "Pro") : null), h("small", {}, m.d)),
-          state.settings.model === m.id && ok ? icon("check") : null);
+          h("span", { class: "model-pick" }, h("b", {}, m.name, locked ? h("span", { class: "plan-badge plan-" + m.plan, style: { marginLeft: "8px" } }, m.plan === "ultra" ? "Ultra" : "Pro") : null), h("small", {}, m.d)),
+          locked ? h("span", { class: "lock", title: "Tarifni oshiring" }, icon("lock")) : state.settings.model === m.id ? icon("check") : null);
       }));
     document.body.append(menu);
     setTimeout(() => document.addEventListener("click", function off(ev) { if (!menu.contains(ev.target)) { menu.remove(); document.removeEventListener("click", off); } }), 0);
@@ -33,14 +35,18 @@ function modelButton() {
 
 /** AI javobi: xira fikrlash bloki + status + matn + manbalar */
 function aiBubble(opts = {}) {
-  const think = h("details", { class: "think hidden" }, h("summary", {}, h("span", { class: "think-label" }, "O‘ylanmoqda…")), h("div", { class: "think-body" }));
+  const think = h("details", { class: "think hidden" }, h("summary", {}, h("span", { class: "think-label" }, "Thinking…")), h("div", { class: "think-body" }));
+  const t0 = Date.now();
+  const thoughtLabel = () => `Thought for ${Math.max(1, Math.round((Date.now() - t0) / 1000))}s`;
   const status = h("div", { class: "ai-status hidden" });
   const body = h("div", { class: "answer" });
   const sources = h("div", { class: "sources hidden" });
   const meta = h("div", { class: "meta hidden" });
-  const star = starLogo("star" + (opts.loading ? " spin" : ""));
+  let star = opts.loading ? drawMark("star") : starLogo("star");
+  const settle = () => { if (star.classList.contains("draw-mark")) { const s2 = starLogo("star settled"); star.replaceWith(s2); star = s2; } };
   const wrap = h("div", { class: "msg ai" }, star, h("div", { class: "body" }, think, status, body, sources, meta));
   let thinkText = "";
+  wrap.body = () => wrap.querySelector(".body");
   wrap.think = (t) => { if (state.settings.showThinking === false) return; thinkText += t; think.classList.remove("hidden"); if (!think.dataset.done) think.classList.add("live"); think.querySelector(".think-body").textContent = thinkText; if (!think.dataset.done) think.open = true; };
   wrap.status = (t) => { status.textContent = t; status.classList.toggle("hidden", !t); };
   wrap.sources = (list) => {
@@ -52,7 +58,7 @@ function aiBubble(opts = {}) {
     }));
   };
   wrap.set = (text, done = false, attachments) => {
-    if (thinkText && text && !think.dataset.done) { think.dataset.done = "1"; think.open = false; think.classList.remove("live"); think.querySelector(".think-label").textContent = "Fikrlash jarayoni"; }
+    if (thinkText && text && !think.dataset.done) { think.dataset.done = "1"; think.open = false; think.classList.remove("live"); think.querySelector(".think-label").textContent = thoughtLabel(); }
     if (text) wrap.status("");
     body.innerHTML = "";
     const m = md(text || "");
@@ -60,8 +66,8 @@ function aiBubble(opts = {}) {
     body.append(m);
     if (attachments?.length) body.append(mediaGrid(attachments));
     if (done) {
-      star.classList.remove("spin");
-      if (!think.dataset.done && thinkText) { think.dataset.done = "1"; think.open = false; think.classList.remove("live"); think.querySelector(".think-label").textContent = "Fikrlash jarayoni"; }
+      settle();
+      if (!think.dataset.done && thinkText) { think.dataset.done = "1"; think.open = false; think.classList.remove("live"); think.querySelector(".think-label").textContent = thoughtLabel(); }
       meta.classList.remove("hidden");
       meta.replaceChildren(
         h("button", { class: "icon-btn", type: "button", "aria-label": "Nusxa olish", title: "Nusxa", onclick: () => { navigator.clipboard.writeText(text); toast("Nusxa olindi"); } }, icon("copy")),
@@ -208,7 +214,7 @@ export async function chatView(id = null, query = "") {
   function stop() { ctrl?.abort(); }
   function setBusy(b) { sendBtn.replaceChildren(icon(b ? "stop" : "send")); sendBtn.setAttribute("aria-label", b ? "To‘xtatish" : "Yuborish"); }
 
-  async function send(textArg, { fromVoice = false } = {}) {
+  async function send(textArg, { fromVoice = false, speaker = null } = {}) {
     const raw = (textArg ?? ta.value).trim();
     if (!raw || ctrl) return null;
     ta.value = ""; autoGrow();
@@ -230,10 +236,10 @@ export async function chatView(id = null, query = "") {
     messages.push({ role: "user", content });
     scroll();
     try { await ensureChat(raw); await saveMsg({ role: "user", content }); } catch (e) { toast("Chat saqlanmadi: " + e.message, "bad"); }
-    return await answer({ fromVoice });
+    return await answer({ fromVoice, speaker });
   }
 
-  async function answer({ fromVoice = false } = {}) {
+  async function answer({ fromVoice = false, speaker = null } = {}) {
     let text = "", modelLabel = "";
     const bubble = aiBubble({ loading: true });
     list.append(bubble);
@@ -243,7 +249,7 @@ export async function chatView(id = null, query = "") {
     const near = () => view.scrollHeight - view.scrollTop - view.clientHeight < 220;
     try {
       await apiStream("chat", {
-        model: state.settings.model, web: !!state.settings.web, name: displayName(),
+        model: state.settings.model, web: !!state.settings.web && !fromVoice, voice: fromVoice, name: displayName(),
         messages: messages.map(({ role, content }) => ({ role, content })),
         temperature: state.settings.temperature, instructions: state.settings.instructions, language: state.settings.language,
       }, (ev) => {
@@ -251,7 +257,7 @@ export async function chatView(id = null, query = "") {
         else if (ev.t === "think") { bubble.think(ev.v); if (near()) scroll(); }
         else if (ev.t === "status") bubble.status(ev.v);
         else if (ev.t === "sources") bubble.sources(ev.sources);
-        else if (ev.t === "delta") { text += ev.v; bubble.set(text); if (near()) scroll(); }
+        else if (ev.t === "delta") { text += ev.v; speaker?.push(ev.v); bubble.set(text); if (near()) scroll(); }
         else if (ev.t === "error") throw new Error(ev.error);
       }, ctrl.signal);
     } catch (e) {
@@ -260,6 +266,7 @@ export async function chatView(id = null, query = "") {
     }
     ctrl = null;
     setBusy(false);
+    speaker?.end();
     const am = { role: "assistant", content: text, model: modelLabel };
     messages.push(am);
     bubble.set(text, true);
@@ -268,13 +275,14 @@ export async function chatView(id = null, query = "") {
     if (regen) regen.after(h("button", { class: "icon-btn", type: "button", "aria-label": "Qayta yozish", title: "Qayta yozish", onclick: () => { if (ctrl) return; messages.pop(); bubble.remove(); answer(); } }, icon("refresh")), h("small", {}, modelLabel));
     if (chatId) saveMsg(am);
     if (state.settings.autoSpeak && !fromVoice) speech.speak(text);
+    if (!fromVoice && text) maybeAd(bubble.body()).catch(() => {});
     return text;
   }
 
   async function imageInChat(prompt, raw) {
     list.append(userBubble(raw));
     const bubble = aiBubble({ loading: true });
-    bubble.status("Rasm chizilmoqda…");
+    bubble.status("Creating image…");
     list.append(bubble);
     scroll();
     try {
@@ -290,7 +298,7 @@ export async function chatView(id = null, query = "") {
     return null;
   }
 
-  async function sendFromVoice(text) { return await send(text, { fromVoice: true }); }
+  async function sendFromVoice(text, speaker) { return await send(text, { fromVoice: true, speaker }); }
   mainEl.onkeydown = (e) => { if (e.key === "Escape" && ctrl) stop(); };
 }
 
@@ -304,12 +312,13 @@ function voiceMode(sendFn) {
   const langSel = h("select", { class: "lang-sel dark", "aria-label": "Tilni tanlang", onchange: (e) => saveSettings({ sttLang: e.target.value }) },
     STT_LANGS.map(([v, l]) => h("option", { value: v, selected: (state.settings.sttLang ?? "uz") === v }, l)));
   const close = () => { active = false; rec.stop(); speech.stop(); ov.remove(); };
+  orb.addEventListener("click", () => { if (orb.classList.contains("speaking")) { speech.stop(); listen(); } });
   const ov = h("div", { class: "voice-overlay", role: "dialog", "aria-label": "Ovozli suhbat" },
     orb, status, said,
     h("div", { class: "row", style: { justifyContent: "center" } }, h("span", { style: { color: "#9AA69F" } }, "Til:"), langSel,
       h("button", { class: "btn", type: "button", style: { background: "#121815", color: "#fff", borderColor: "#222B25" }, onclick: () => { speech.stop(); listen(); } }, icon("mic"), "Gapirish"),
       h("button", { class: "btn", type: "button", style: { background: "#fff", color: "#111" }, onclick: close }, icon("x"), "Yakunlash")),
-    h("small", { style: { color: "#8F9C94" } }, "Gapirib bo‘lgach 1–2 soniya jim turing — AFEKS o‘zi javob beradi."));
+    h("small", { style: { color: "#8F9C94" } }, "Gapirib bo‘lgach bir soniya jim turing. AFEKS gapirayotganda doirani bossangiz — to‘xtab sizni tinglaydi."));
   document.body.append(ov);
 
   async function listen() {
@@ -324,11 +333,13 @@ function voiceMode(sendFn) {
           const text = (await transcribe(blob)).trim();
           if (!text) { listen(); return; }
           said.textContent = "“" + text + "”";
-          const reply = await sendFn(text);
+          const speaker = speech.stream(() => { if (active) listen(); });
+          let talking = false;
+          const origPush = speaker.push;
+          speaker.push = (d) => { if (!talking) { talking = true; orb.className = "orb speaking"; status.textContent = "Gapiryapman…"; } origPush(d); };
+          const reply = await sendFn(text, speaker);
           if (!active) return;
-          if (!reply) { listen(); return; }
-          orb.className = "orb"; status.textContent = "Gapiryapman…";
-          speech.speak(reply, () => active && listen());
+          if (!reply) { speech.stop(); listen(); return; }
         } catch (e) { status.textContent = "Xato: " + e.message; setTimeout(listen, 2000); }
       });
     } catch { status.textContent = "Mikrofonga ruxsat bering"; }

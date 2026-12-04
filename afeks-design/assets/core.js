@@ -17,6 +17,13 @@ export const state = {
 };
 
 // ---------------------------------------------------------------- DOM
+// null/false bolalar "null" matni bo'lib chiqmasin
+for (const P of [Element.prototype]) {
+  for (const m of ["append", "prepend", "replaceChildren", "after", "before", "replaceWith"]) {
+    const orig = P[m];
+    P[m] = function (...k) { return orig.apply(this, k.filter((x) => x !== null && x !== undefined && x !== false)); };
+  }
+}
 export function h(tag, attrs = {}, ...kids) {
   const el = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs || {})) {
@@ -54,6 +61,8 @@ const ICONS = {
   refresh: '<path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/>',
   settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
   shield: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>',
+  lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
+  upload: '<path d="M12 16V4M7 9l5-5 5 5"/><path d="M5 20h14"/>',
   logout: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/>',
   menu: '<path d="M3 6h18M3 12h18M3 18h18"/>',
   x: '<path d="M18 6 6 18M6 6l12 12"/>',
@@ -82,6 +91,11 @@ export function icon(name, cls = "i") {
   return s;
 }
 const BASE = new URL("./", import.meta.url).href; // .../assets/
+/** AFEKS belgisi "qayta chizilayotgan" ko'rinishda (javob kutilayotganda). */
+export function drawMark(cls = "") {
+  const id = "g" + Math.random().toString(36).slice(2, 7);
+  return h("span", { class: "draw-mark " + cls, "aria-hidden": "true", html: `<svg viewBox="-2 -4 122 78" xmlns="http://www.w3.org/2000/svg"><defs><linearGradient id="${id}" x1="0" y1="1" x2="1" y2="0"><stop offset="0" stop-color="#0B6B2E"/><stop offset=".55" stop-color="#22C55E"/><stop offset="1" stop-color="#86F2A6"/></linearGradient></defs><g fill="none" stroke="url(#${id})" stroke-linecap="round"><path class="p1" pathLength="1" stroke-width="15" d="M26 56 L57 4"/><path class="p2" pathLength="1" stroke-width="13" d="M66 3 L83 32"/><path class="p3" pathLength="1" stroke-width="13" d="M90 47 L104 68"/><path class="p4" pathLength="1" stroke-width="6" d="M18 44 C2 52 -2 66 22 68 C60 70 108 44 114 22 C116 12 100 10 89 13"/></g></svg>` });
+}
 export function starLogo(cls = "star") {
   return h("img", { class: "mark " + cls, src: BASE + "brand/mark-256.png", alt: "", "aria-hidden": "true" });
 }
@@ -308,6 +322,54 @@ export const speech = {
       onEnd?.();
     } catch { if (my === this.token) this.browser(chunks.join(" "), onEnd); }
   },
+  /** Oqimli o'qish: matn kelishi bilan gapma-gap ovozlashtiriladi (ChatGPT kabi tez). */
+  stream(onEnd) {
+    this.stop();
+    const my = this.token;
+    const useAI = state.settings.aiVoice !== false;
+    if (useAI) { this.ctx = this.ctx || new AudioContext(); if (this.ctx.state === "suspended") this.ctx.resume(); }
+    let buf = "", ended = false, playing = false, finished = false;
+    const queue = [];
+    const done = () => { if (!finished && my === this.token) { finished = true; onEnd?.(); } };
+    const playBuf = (b) => new Promise((res) => {
+      const src = this.ctx.createBufferSource();
+      src.buffer = b; src.playbackRate.value = state.settings.voiceRate || 1;
+      src.connect(this.ctx.destination); src.onended = res; src.start(); this.src = src;
+    });
+    const sayBrowser = (t) => new Promise((res) => { const u = new SpeechSynthesisUtterance(t); u.rate = state.settings.voiceRate || 1; const v = speechSynthesis.getVoices(); u.voice = v.find((x) => /^uz/i.test(x.lang)) || v.find((x) => /^tr|^ru/i.test(x.lang)) || null; u.onend = res; u.onerror = res; speechSynthesis.speak(u); });
+    const pump = async () => {
+      if (playing) return;
+      playing = true;
+      while (queue.length && my === this.token) {
+        const it = queue.shift();
+        if (useAI) { const b = await it.job; if (my !== this.token) return; if (b) await playBuf(b); else await sayBrowser(it.text); }
+        else await sayBrowser(it.text);
+      }
+      playing = false;
+      if (ended && !queue.length) done();
+    };
+    const enqueue = (raw) => {
+      const t = this.clean(raw).trim();
+      if (!t) return;
+      queue.push({ text: t, job: useAI ? synthBuffer(this.ctx, t).catch(() => null) : null });
+      pump();
+    };
+    return {
+      push: (d) => {
+        if (my !== this.token) return;
+        buf += d;
+        for (;;) {
+          const min = queue.length ? 60 : 14;
+          if (buf.length <= min) break;
+          const i = buf.slice(min).search(/[.!?…\n](\s)/);
+          if (i < 0) break;
+          const cut = min + i + 1;
+          enqueue(buf.slice(0, cut)); buf = buf.slice(cut);
+        }
+      },
+      end: () => { if (buf.trim()) enqueue(buf); buf = ""; ended = true; if (!playing && !queue.length) done(); },
+    };
+  },
   browser(text, onEnd) {
     const u = new SpeechSynthesisUtterance(text);
     const voices = speechSynthesis.getVoices();
@@ -341,7 +403,7 @@ export class Recorder {
       an.getByteTimeDomainData(data);
       let peak = 0; for (const v of data) peak = Math.max(peak, Math.abs(v - 128));
       if (peak > 12) { spoke = true; quietSince = 0; }
-      else if (spoke) { quietSince ||= Date.now(); if (Date.now() - quietSince > 1400) { ctx.close(); cb(); return; } }
+      else if (spoke) { quietSince ||= Date.now(); if (Date.now() - quietSince > 950) { ctx.close(); cb(); return; } }
       if (Date.now() - t0 > 60_000) { ctx.close(); cb(); return; }
       requestAnimationFrame(tick);
     };

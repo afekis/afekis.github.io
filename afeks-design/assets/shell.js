@@ -80,7 +80,6 @@ function profileMenu(anchor) {
     item("#/settings/security", "shield", "Xavfsizlik"),
     h("button", { type: "button", onclick: () => { saveSettings({ theme: document.documentElement.dataset.theme === "dark" ? "light" : "dark" }); m.remove(); } },
       icon(document.documentElement.dataset.theme === "dark" ? "sun" : "moon"), "Mavzuni almashtirish"),
-    isAdmin() ? item("#/admin", "shield", "Admin panel") : null,
     item("#/", "globe", "Bosh sahifa"),
     h("a", { href: "https://t.me/amirhonsh", target: "_blank", rel: "noopener" }, icon("tg"), "Yordam"),
     h("button", { type: "button", onclick: async () => { await sb.auth.signOut(); location.hash = "/"; location.reload(); } }, icon("logout"), "Chiqish"));

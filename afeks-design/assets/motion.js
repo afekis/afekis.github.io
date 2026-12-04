@@ -77,7 +77,104 @@ export async function renderMotion({ scenes, theme = {}, aspect = "16:9", withVo
     ctx.restore(); ctx.globalAlpha = 1;
   };
 
+  // ------------- Matnli (HTML/kinetik tipografiya) sahnalar — rasmsiz, Claude motion uslubida
+  const center = (txt, y, size, color, weight = 700, alpha = 1, fontName = font) => {
+    ctx.font = `${weight} ${size}px "${fontName}", Lexend, Inter, sans-serif`; ctx.fillStyle = color; ctx.globalAlpha = alpha;
+    ctx.textAlign = "center"; ctx.fillText(txt, W / 2, y); ctx.textAlign = "left"; ctx.globalAlpha = 1;
+  };
+  const drawBg = (i, tt) => {
+    ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
+    const blobs = [[0.2, 0.3, accent], [0.8, 0.7, fg], [0.6, 0.15, accent]];
+    blobs.forEach(([bx, by, c], k) => {
+      const x = W * (bx + 0.06 * Math.sin(tt * 0.6 + k * 2 + i)), y = H * (by + 0.06 * Math.cos(tt * 0.5 + k));
+      const r = Math.max(W, H) * (0.35 + 0.05 * Math.sin(tt + k));
+      const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+      g.addColorStop(0, c + (k === 1 ? "14" : "33")); g.addColorStop(1, c + "00");
+      ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+    });
+    ctx.strokeStyle = fg + "0D"; ctx.lineWidth = 1;
+    for (let x = (tt * 12) % 80; x < W; x += 80) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke(); }
+    for (let y = 0; y < H; y += 80) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke(); }
+  };
+  const drawText = (i, t) => {
+    const s = scenes[i], d = durs[i];
+    const tt = durs.slice(0, i).reduce((a, b) => a + b, 0) + t;
+    drawBg(i, tt);
+    const big = portrait ? 92 : 96, mid = portrait ? 40 : 34;
+    const maxW = W - (portrait ? 110 : 220);
+    ctx.font = `800 ${big}px "${font}", Lexend, sans-serif`;
+    const v = s.visual;
+    if (v === "counter") {
+      const target = String(s.number ?? s.title ?? "");
+      const m = target.match(/([\d.,]+)/);
+      const n = m ? parseFloat(m[1].replace(",", ".")) : 0;
+      const cur = m ? target.replace(m[1], (n * easeIO(Math.min(1, t / (d * 0.6)))).toFixed(m[1].includes(".") || m[1].includes(",") ? 1 : 0)) : target;
+      center(cur, H * 0.47, big * 1.9, accent, 800, ease(t / 0.4));
+      ctx.font = `700 ${mid * 1.3}px "${font}", Lexend, sans-serif`;
+      wrapText(ctx, s.title, maxW).slice(0, 2).forEach((l, k) => center(l, H * 0.47 + big * 0.9 + k * mid * 1.6, mid * 1.3, fg, 700, ease((t - 0.5) / 0.5)));
+      if (s.text) center(s.text.slice(0, 90), H * 0.47 + big * 0.9 + mid * 3.6, mid * 0.8, fg + "B3", 400, ease((t - 0.9) / 0.5));
+    } else if (v === "list") {
+      center(s.title ?? "", portrait ? H * 0.22 : H * 0.2, mid * 1.6, fg, 800, ease(t / 0.4));
+      const items = String(s.text ?? "").split(/\s*[·•;|]\s*/).filter(Boolean).slice(0, 4);
+      items.forEach((it, k) => {
+        const a = ease((t - 0.5 - k * 0.45) / 0.4);
+        const y = (portrait ? H * 0.36 : H * 0.36) + k * (portrait ? 150 : 110);
+        const x0 = W / 2 - Math.min(maxW, 820) / 2;
+        ctx.globalAlpha = a;
+        ctx.fillStyle = accent; ctx.beginPath(); ctx.roundRect(x0 - 30 * (1 - a), y, 64, 64, 18); ctx.fill();
+        ctx.fillStyle = bg; ctx.font = `800 30px Lexend, sans-serif`; ctx.textAlign = "center"; ctx.fillText(String(k + 1), x0 + 32 - 30 * (1 - a), y + 43); ctx.textAlign = "left";
+        ctx.fillStyle = fg; ctx.font = `600 ${mid}px Inter, sans-serif`;
+        wrapText(ctx, it, Math.min(maxW, 820) - 100).slice(0, 2).forEach((l, j) => ctx.fillText(l, x0 + 90 - 30 * (1 - a), y + 42 + j * mid * 1.2));
+        ctx.globalAlpha = 1;
+      });
+    } else if (v === "quote") {
+      center("“", H * 0.36, big * 2.4, accent, 800, ease(t / 0.4), "Georgia");
+      ctx.font = `600 ${mid * 1.5}px "${font}", Georgia, serif`;
+      const full = String(s.text || s.title || "");
+      const shown = full.slice(0, Math.floor(full.length * Math.min(1, t / (d * 0.55))));
+      wrapText(ctx, shown, maxW * 0.85).slice(0, 5).forEach((l, k) => center(l, H * 0.44 + k * mid * 2, mid * 1.5, fg, 600));
+      if (s.title && s.text) center("— " + s.title, H * 0.82, mid * 0.9, accent, 600, ease((t - d * 0.6) / 0.5));
+    } else if (v === "logo") {
+      const r = Math.min(W, H) * 0.12, a = ease(t / 1.1);
+      ctx.strokeStyle = accent; ctx.lineWidth = 12; ctx.lineCap = "round";
+      ctx.beginPath(); ctx.arc(W / 2, H * 0.38, r, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * a); ctx.stroke();
+      center(brand.split(" ")[0], H * 0.38 + 22, 64, fg, 800, ease((t - 0.6) / 0.4));
+      ctx.font = `800 ${big * 0.8}px "${font}", Lexend, sans-serif`;
+      wrapText(ctx, s.title ?? "", maxW).slice(0, 2).forEach((l, k) => center(l, H * 0.62 + k * big * 0.9, big * 0.8, fg, 800, ease((t - 0.9) / 0.4)));
+      if (s.text) center(s.text.slice(0, 80), H * 0.62 + big * 1.9, mid, accent, 600, ease((t - 1.3) / 0.4));
+    } else {
+      // kinetic / split-words / wave — so'zlar birma-bir sakrab chiqadi
+      const words = String(s.title ?? "").split(/\s+/).filter(Boolean);
+      ctx.font = `800 ${big}px "${font}", Lexend, sans-serif`;
+      const lines = wrapText(ctx, words.join(" "), maxW).slice(0, 4);
+      let wi = 0;
+      const y0 = H * 0.5 - (lines.length - 1) * big * 0.55;
+      lines.forEach((line, li) => {
+        const lw = ctx.measureText(line).width;
+        let x = W / 2 - lw / 2;
+        for (const w of line.split(" ")) {
+          const a = ease((t - 0.15 - wi * 0.14) / 0.35);
+          const sc = 0.6 + 0.4 * a;
+          const wy = y0 + li * big * 1.1 + (v === "wave" ? Math.sin(tt * 3 + wi) * 10 : v === "split-words" ? -60 * (1 - a) : 30 * (1 - a));
+          ctx.save(); ctx.globalAlpha = a; ctx.translate(x, wy); ctx.scale(sc, sc);
+          ctx.fillStyle = v === "split-words" && wi % 2 ? accent : (wi === words.length - 1 ? accent : fg);
+          ctx.fillText(w, 0, 0); ctx.restore();
+          x += ctx.measureText(w + " ").width; wi++;
+        }
+      });
+      ctx.globalAlpha = 1;
+      if (s.text) { ctx.font = `400 ${mid}px Inter, sans-serif`; wrapText(ctx, s.text, maxW * 0.8).slice(0, 3).forEach((l, k) => center(l, y0 + lines.length * big * 1.1 + 20 + k * mid * 1.35, mid, fg + "C0", 400, ease((t - 0.3 - wi * 0.14) / 0.5))); }
+    }
+    ctx.textAlign = "left";
+    ctx.font = `600 ${portrait ? 26 : 20}px Lexend, Inter, sans-serif`; ctx.fillStyle = fg + "99"; ctx.fillText(brand, portrait ? 64 : 80, portrait ? 90 : 56);
+    ctx.fillStyle = fg + "22"; ctx.fillRect(0, H - 6, W, 6);
+    ctx.fillStyle = accent; ctx.fillRect(0, H - 6, W * (tt / total), 6);
+    if (t < 0.3) { ctx.fillStyle = bg; ctx.globalAlpha = 1 - easeIO(t / 0.3); ctx.fillRect(0, 0, W, H); ctx.globalAlpha = 1; }
+    if (d - t < 0.25) { ctx.fillStyle = bg; ctx.globalAlpha = easeIO(1 - (d - t) / 0.25) * 0.8; ctx.fillRect(0, 0, W, H); ctx.globalAlpha = 1; }
+  };
+
   const drawScene = (i, t) => {
+    if (scenes[i].visual) return drawText(i, t);
     const s = scenes[i], im = imgs[i], d = durs[i];
     const p = Math.min(1, t / d);
     const anim = s.animation ?? ["zoom-in", "pan-left", "zoom-out", "pan-right", "slide-up"][i % 5];

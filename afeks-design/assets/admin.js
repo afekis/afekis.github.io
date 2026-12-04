@@ -1,94 +1,126 @@
-// Admin panel: holat, muammolar, foydalanuvchilar, promo-kodlar, generatsiyalar, modellar, sozlamalar
-import { h, icon, state, sb, toast, api, fmtDate, ago, isAdmin, go, modal, loadAppSettings } from "./core.js";
-import { shell } from "./shell.js";
+// AFEKS Design — alohida admin panel (maxfiy havola, parol + Telegram kod). Ilova ichidagi sessiyadan mustaqil.
+import { h, icon, toast, modal, fmtDate, ago, CONFIG, applyTheme } from "./core.js";
 
-const TABS = [["overview", "Umumiy holat"], ["issues", "Muammolar"], ["users", "Foydalanuvchilar"], ["payments", "To‘lovlar"], ["promo", "Promo-kodlar"], ["gens", "Generatsiyalar"], ["models", "Modellar va API"], ["config", "Sozlamalar"]];
+const URL0 = `${CONFIG.SUPABASE_URL}/functions/v1/afeks-admin`;
+const TK = "afeks-admin-token";
+const som = (n) => Number(n ?? 0).toLocaleString("ru-RU") + " so‘m";
+let root;
 
-export async function adminView(tab = "overview") {
-  if (!isAdmin()) { toast("Bu bo‘lim faqat admin uchun", "bad"); go("/app"); return; }
-  const view = shell("admin", "Admin panel");
-  const body = h("div", { class: "col", style: { gap: "16px" } });
-  view.append(h("div", { class: "wrap wide" },
-    h("div", { class: "studio-head" }, h("h1", {}, "Admin panel")),
-    h("div", { class: "tabs", role: "tablist" }, TABS.map(([id, l]) => h("button", { type: "button", role: "tab", class: id === tab ? "on" : "", onclick: () => go("/admin/" + id) }, l))),
-    body));
-  await ({ overview, issues, users, payments, promo, gens, models, config }[tab] ?? overview)(body);
+async function adm(action, body = {}) {
+  const r = await fetch(`${URL0}/${action}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", apikey: CONFIG.SUPABASE_ANON_KEY, Authorization: `Bearer ${CONFIG.SUPABASE_ANON_KEY}`, "x-admin-token": sessionStorage.getItem(TK) ?? "" },
+    body: JSON.stringify(body),
+  });
+  const d = await r.json().catch(() => ({}));
+  if (r.status === 401 && d.code === "auth") { sessionStorage.removeItem(TK); loginView(); throw new Error(d.error); }
+  if (!r.ok || d.error) throw new Error(d.error || `Xato ${r.status}`);
+  return d;
 }
+const safe = (fn) => async (...a) => { try { return await fn(...a); } catch (e) { toast(e.message, "bad"); } };
 
-async function overview(body) {
-  const { data: s, error } = await sb.rpc("afeks_admin_stats");
-  if (error) return body.append(h("div", { class: "notice bad" }, error.message));
-  body.append(
-    h("div", { class: "kpis" },
-      [["Foydalanuvchilar", s.users], ["Bugun qo‘shilgan", s.users_today], ["Pullik tarifda", s.paid], ["Bugungi generatsiyalar", s.gens_today], ["Bugungi xatolar", s.errors_today], ["Ochiq muammolar", s.open_issues]]
-        .map(([l, v]) => h("div", { class: "kpi" }, h("span", {}, l), h("b", { style: l.includes("xato") || l.includes("muammo") ? { color: v ? "var(--bad)" : "var(--ok)" } : {} }, v ?? 0)))),
-    h("div", { class: "grid" },
-      h("div", { class: "card col" }, h("b", {}, "Bugun — turlar bo‘yicha"),
-        Object.keys(s.by_kind ?? {}).length ? Object.entries(s.by_kind).map(([k, n]) => h("div", { class: "row" }, h("span", { class: "grow" }, k), h("b", {}, n))) : h("span", { class: "muted" }, "Hali yo‘q")),
-      h("div", { class: "card col" }, h("b", {}, "Bugun — provayderlar"),
-        (s.by_provider ?? []).length ? s.by_provider.map((p) => {
-          const tot = p.ok + p.err;
-          return h("div", { class: "col", style: { gap: "4px" } }, h("div", { class: "row" }, h("span", { class: "grow" }, p.provider), h("span", { class: "badge ok" }, p.ok + " ok"), p.err ? h("span", { class: "badge bad" }, p.err + " xato") : null),
-            h("div", { class: "bar" }, h("i", { style: { width: Math.round((p.ok / tot) * 100) + "%", background: p.err / tot > 0.3 ? "var(--warn)" : "var(--ok)" } })));
-        }) : h("span", { class: "muted" }, "Hali yo‘q"))));
-  const box = h("div", {});
-  body.append(h("h3", { style: { fontSize: "18px" } }, "Oxirgi ochiq muammolar"), box);
-  await issuesList(box, "open", 5);
-}
-
-async function issuesList(box, filter, limit = 100) {
-  let q = sb.from("issues").select("*").order("created_at", { ascending: false }).limit(limit);
-  if (filter === "open") q = q.eq("resolved", false);
-  else if (filter !== "all") q = q.eq("level", filter).eq("resolved", false);
-  const { data } = await q;
-  box.innerHTML = "";
-  if (!data?.length) return box.append(h("div", { class: "notice" }, "Muammo yo‘q — hammasi ishlayapti."));
-  const L = { error: ["Xato", "bad"], warn: ["Ogohlantirish", "warn"], user: ["Shikoyat", "acc"] };
-  for (const it of data) {
-    box.append(h("div", { class: "issue", style: { marginBottom: "8px", opacity: it.resolved ? 0.55 : 1 } },
-      h("span", { class: "badge " + L[it.level][1] }, L[it.level][0]),
-      h("div", { class: "grow col", style: { gap: "4px", flexBasis: "300px" } },
-        h("b", {}, it.title), it.details ? h("pre", { class: "mono", style: { margin: 0, whiteSpace: "pre-wrap", fontSize: "12px", color: "var(--ink2)", maxHeight: "120px", overflow: "auto" } }, it.details) : null,
-        h("small", { class: "muted" }, `${it.source ?? ""} · ${ago(it.created_at)}`)),
-      it.resolved ? h("span", { class: "badge ok" }, "Hal qilingan") : h("button", { class: "btn sm", type: "button", onclick: async () => { await sb.from("issues").update({ resolved: true }).eq("id", it.id); issuesList(box, filter, limit); } }, icon("check"), "Hal qilindi")));
+// ================================================================ kirish
+function loginView() {
+  root.replaceChildren();
+  const pw = h("input", { class: "input", type: "password", autocomplete: "current-password", placeholder: "Admin parol", "aria-label": "Admin parol" });
+  const err = h("div", { class: "notice bad hidden", role: "alert" });
+  const box = h("div", { class: "col", style: { gap: "12px" } });
+  const showErr = (m) => { err.textContent = m; err.classList.remove("hidden"); };
+  const btn = h("button", { class: "btn primary lg", type: "submit" }, "Davom etish");
+  box.append(h("form", { class: "col", style: { gap: "12px" }, onsubmit: async (e) => {
+    e.preventDefault(); err.classList.add("hidden"); btn.disabled = true;
+    try {
+      const d = await fetch(`${URL0}/login`, { method: "POST", headers: { "Content-Type": "application/json", apikey: CONFIG.SUPABASE_ANON_KEY, Authorization: `Bearer ${CONFIG.SUPABASE_ANON_KEY}` }, body: JSON.stringify({ password: pw.value }) }).then(async (r) => { const j = await r.json(); if (!r.ok) throw new Error(j.error); return j; });
+      codeStep(d);
+    } catch (e2) { showErr(e2.message); btn.disabled = false; }
+  } }, pw, btn));
+  function codeStep(d) {
+    const code = h("input", { class: "input otp", inputmode: "numeric", maxlength: "6", autocomplete: "one-time-code", placeholder: "• • • • • •", "aria-label": "Telegram kodi" });
+    const vbtn = h("button", { class: "btn primary lg", type: "submit" }, "Kirish");
+    box.replaceChildren(
+      d.linking ? h("div", { class: "col" }, h("div", { class: "notice" }, "Birinchi kirish: Telegram akkauntingizni admin panelga bog‘lang. Bog‘langandan keyin kod faqat shu akkauntga keladi."),
+        h("a", { class: "btn lg", href: d.link, target: "_blank", rel: "noopener" }, icon("tg"), "Telegram’da bog‘lash va kod olish"))
+        : h("div", { class: "notice" }, "Kod Telegram’ingizga yuborildi."),
+      h("form", { class: "col", style: { gap: "12px" }, onsubmit: async (e) => {
+        e.preventDefault(); err.classList.add("hidden"); vbtn.disabled = true;
+        try {
+          const r = await fetch(`${URL0}/verify`, { method: "POST", headers: { "Content-Type": "application/json", apikey: CONFIG.SUPABASE_ANON_KEY, Authorization: `Bearer ${CONFIG.SUPABASE_ANON_KEY}` }, body: JSON.stringify({ nonce: d.nonce, code: code.value }) });
+          const j = await r.json(); if (!r.ok) throw new Error(j.error);
+          sessionStorage.setItem(TK, j.token); app();
+        } catch (e2) { showErr(e2.message); vbtn.disabled = false; }
+      } }, code, vbtn), err);
+    code.addEventListener("input", () => { code.value = code.value.replace(/\D/g, "").slice(0, 6); if (code.value.length === 6) code.form.requestSubmit(); });
+    code.focus();
   }
+  root.append(h("div", { class: "auth2" }, h("div", { class: "card2" },
+    h("div", { class: "adm-lock" }, icon("shield")), h("h1", {}, "AFEKS boshqaruv"), h("p", { class: "sub" }, "Parol va Telegram kodi bilan himoyalangan."), box, err)));
+  pw.focus();
 }
 
-async function issues(body) {
-  let f = "open";
-  const box = h("div", {});
-  const seg = h("div", { class: "seg" });
-  const draw = () => {
-    seg.innerHTML = "";
-    [["open", "Ochiq"], ["error", "Xatolar"], ["warn", "Ogohlantirish"], ["user", "Shikoyatlar"], ["all", "Hammasi"]].forEach(([v, l]) => seg.append(h("button", { type: "button", class: v === f ? "on" : "", onclick: () => { f = v; draw(); issuesList(box, f); } }, l)));
-  };
-  draw();
-  body.append(h("div", { class: "row" }, seg, h("span", { class: "spacer" }),
-    h("button", { class: "btn", type: "button", onclick: async () => { await sb.from("issues").update({ resolved: true }).eq("resolved", false); issuesList(box, f); toast("Hammasi hal qilindi deb belgilandi"); } }, "Hammasini yopish")), box);
-  issuesList(box, f);
+// ================================================================ asosiy
+const TABS = [["overview", "Umumiy", "bolt"], ["users", "Foydalanuvchilar", "chat"], ["messages", "Xabar va takliflar", "mail"], ["ads", "Reklama", "star"], ["payments", "To‘lovlar", "gift"], ["promo", "Promo-kodlar", "gift"], ["pricing", "Narx va tariflar", "settings"], ["api", "API va modellar", "code"], ["issues", "Muammolar", "shield"], ["gens", "Generatsiyalar", "image"], ["config", "Sozlamalar", "settings"], ["security", "Xavfsizlik", "shield"]];
+let tab = "overview";
+const selected = new Set();
+
+function app() {
+  root.replaceChildren();
+  const body = h("main", { class: "adm-body" });
+  const nav = h("nav", { class: "adm-nav" },
+    h("div", { class: "adm-brand" }, h("img", { src: "assets/brand/mark-256.png", alt: "" }), h("b", {}, "AFEKS"), h("span", { class: "plan-badge" }, "Admin")),
+    TABS.map(([id, l, ic]) => h("button", { type: "button", class: id === tab ? "on" : "", onclick: () => { tab = id; app(); } }, icon(ic), l)),
+    h("button", { type: "button", class: "adm-out", onclick: safe(async () => { await adm("logout"); sessionStorage.removeItem(TK); loginView(); }) }, icon("logout"), "Chiqish"));
+  root.append(h("div", { class: "adm" }, nav, body));
+  const title = TABS.find((t) => t[0] === tab)?.[1];
+  body.append(h("h1", { class: "adm-title" }, title));
+  ({ overview, users, messages, ads, payments, promo, pricing, api, issues, gens, config, security }[tab])(body);
 }
 
-async function users(body) {
-  const search = h("input", { class: "input", type: "search", placeholder: "Email yoki ism bo‘yicha qidirish…", style: { maxWidth: "360px" } });
+// ---------------------------------------------------------------- Umumiy
+async function overview(b) {
+  const s = await adm("stats").catch((e) => toast(e.message, "bad"));
+  if (!s) return;
+  const k = (l, v, sub) => h("div", { class: "kpi" }, h("span", {}, l), h("b", {}, v), sub ? h("small", { class: "muted" }, sub) : null);
+  const max = Math.max(1, ...(s.by_day ?? []).map((x) => x.n));
+  b.append(
+    h("div", { class: "kpis" }, k("Foydalanuvchilar", s.users, `+${s.users_today} bugun · +${s.users_week} hafta`), k("Pullik", s.paid), k("Bu oy tushum", som(s.revenue_month)), k("Kutilayotgan to‘lov", s.pending_payments),
+      k("Bugungi xabarlar", s.messages_today), k("Bugungi generatsiya", s.gens_today, `${s.errors_today} xato`), k("Ochiq muammolar", s.open_issues)),
+    h("h3", { class: "set-sub" }, "Yangi foydalanuvchilar (14 kun)"),
+    h("div", { class: "adm-chart" }, (s.by_day ?? []).map((x) => h("div", { title: `${x.d}: ${x.n}` }, h("i", { style: { height: Math.round((x.n / max) * 100) + "%" } }), h("small", {}, String(x.d).slice(5))))),
+    h("h3", { class: "set-sub" }, "7 kunlik generatsiyalar"),
+    h("div", { class: "kpis" }, Object.entries(s.by_kind ?? {}).map(([kk, n]) => k(kk, n))));
+}
+
+// ---------------------------------------------------------------- Foydalanuvchilar
+async function users(b) {
+  let page = 0, q = "", plan = "";
   const box = h("div", {});
-  const load = async () => {
-    let q = sb.from("profiles").select("*").order("created_at", { ascending: false }).limit(100);
-    if (search.value.trim()) q = q.or(`email.ilike.%${search.value.trim()}%,full_name.ilike.%${search.value.trim()}%`);
-    const { data } = await q;
+  const bulk = h("div", { class: "row" });
+  const search = h("input", { class: "input", placeholder: "Email, ism yoki telefon…", style: { maxWidth: "320px" }, oninput: (e) => { q = e.target.value; clearTimeout(search._t); search._t = setTimeout(() => { page = 0; load(); }, 350); } });
+  const planSel = h("select", { class: "select", style: { width: "auto" }, onchange: (e) => { plan = e.target.value; page = 0; load(); } }, [["", "Barcha tariflar"], ["free", "Free"], ["pro", "Pro"], ["ultra", "Ultra"]].map(([v, l]) => h("option", { value: v }, l)));
+  const drawBulk = () => bulk.replaceChildren(selected.size ? h("span", { class: "badge acc" }, `${selected.size} ta tanlandi`) : null,
+    selected.size ? h("button", { class: "btn primary sm", type: "button", onclick: () => { tab = "messages"; app(); } }, icon("mail"), "Tanlanganlarga xabar / taklif") : null,
+    selected.size ? h("button", { class: "btn sm", type: "button", onclick: () => { selected.clear(); load(); } }, "Tozalash") : null);
+  async function load() {
+    const d = await adm("users", { page, q, plan }).catch((e) => toast(e.message, "bad"));
+    if (!d) return;
+    drawBulk();
     box.replaceChildren(h("div", { class: "tbl-wrap" }, h("table", { class: "tbl" },
-      h("thead", {}, h("tr", {}, ["Foydalanuvchi", "Kirish", "Tarif", "Kredit", "Rol", "Oxirgi faollik", ""].map((t) => h("th", {}, t)))),
-      h("tbody", {}, (data ?? []).map((u) => h("tr", {},
-        h("td", {}, h("b", {}, u.full_name ?? "—"), h("br"), h("small", { class: "muted" }, u.email)),
-        h("td", {}, u.telegram_id ? "Telegram" : "Email/Google"),
-        h("td", {}, h("span", { class: "badge acc" }, u.plan), u.plan_expires_at ? h("small", { class: "muted" }, " → " + new Date(u.plan_expires_at).toLocaleDateString("uz-UZ")) : null),
-        h("td", {}, h("b", {}, u.credits)),
-        h("td", {}, u.role === "admin" ? h("span", { class: "badge warn" }, "admin") : "user", u.banned ? h("span", { class: "badge bad" }, " bloklangan") : null),
-        h("td", { class: "muted" }, u.last_seen_at ? ago(u.last_seen_at) : "—"),
-        h("td", {}, h("button", { class: "btn sm", type: "button", onclick: () => editUser(u, load) }, "Tahrirlash"))))))));
-  };
-  let t;
-  search.oninput = () => { clearTimeout(t); t = setTimeout(load, 350); };
-  body.append(search, box);
+      h("thead", {}, h("tr", {}, ["", "Foydalanuvchi", "Tarif", "Kredit", "Faollik (30 kun)", "Oxirgi faollik", "Qo‘shilgan", ""].map((t) => h("th", {}, t)))),
+      h("tbody", {}, d.users.map((u) => {
+        const cb = h("input", { type: "checkbox", checked: selected.has(u.id), "aria-label": "Tanlash", onchange: (e) => { e.target.checked ? selected.add(u.id) : selected.delete(u.id); drawBulk(); } });
+        return h("tr", { class: u.banned ? "muted" : "" }, h("td", {}, cb),
+          h("td", {}, h("b", {}, u.full_name || "—"), h("br"), h("small", { class: "muted" }, u.email?.endsWith(".afeks.uz") ? (u.phone ?? "Telegram") : u.email), u.telegram_id ? h("span", { class: "badge", style: { marginLeft: "6px" } }, "TG") : null, u.role === "admin" ? h("span", { class: "badge acc", style: { marginLeft: "6px" } }, "admin") : null),
+          h("td", {}, h("span", { class: "plan-badge plan-" + u.plan }, u.plan), u.plan_expires_at ? h("small", { class: "muted", style: { display: "block" } }, "→ " + fmtDate(u.plan_expires_at).slice(0, 10)) : null),
+          h("td", {}, h("b", {}, u.credits)), h("td", {}, u.requests_30d), h("td", { class: "muted" }, u.last_active ? ago(u.last_active) : "—"), h("td", { class: "muted" }, fmtDate(u.created_at).slice(0, 10)),
+          h("td", {}, h("div", { class: "row", style: { flexWrap: "nowrap" } },
+            h("button", { class: "btn sm", type: "button", onclick: () => editUser(u, load) }, "Tahrirlash"),
+            h("button", { class: "btn sm", type: "button", title: "Shaxsiy xabar", onclick: () => { selected.clear(); selected.add(u.id); tab = "messages"; app(); } }, icon("mail")))));
+      })))),
+      h("div", { class: "row", style: { marginTop: "12px" } }, h("span", { class: "muted" }, `Jami: ${d.count}`), h("span", { class: "spacer" }),
+        h("button", { class: "btn sm", type: "button", disabled: page === 0, onclick: () => { page--; load(); } }, icon("left")), h("span", {}, `${page + 1}`),
+        h("button", { class: "btn sm", type: "button", disabled: (page + 1) * 50 >= d.count, onclick: () => { page++; load(); } }, icon("right"))));
+  }
+  b.append(h("div", { class: "row", style: { marginBottom: "12px" } }, search, planSel, h("span", { class: "spacer" }), bulk), box);
   load();
 }
 
@@ -96,206 +128,312 @@ function editUser(u, reload) {
   const credits = h("input", { class: "input", type: "number", value: u.credits });
   const plan = h("select", { class: "select" }, ["free", "pro", "ultra"].map((p) => h("option", { selected: p === u.plan }, p)));
   const exp = h("input", { class: "input", type: "date", value: u.plan_expires_at ? u.plan_expires_at.slice(0, 10) : "" });
-  const role = h("select", { class: "select" }, ["user", "admin"].map((p) => h("option", { selected: p === u.role }, p)));
   const banned = h("input", { type: "checkbox", checked: u.banned });
-  const m = modal(u.email ?? "Foydalanuvchi", h("div", { class: "col" },
-    h("label", { class: "field" }, "Kreditlar", credits), h("label", { class: "field" }, "Tarif", plan),
-    h("label", { class: "field" }, "Tarif tugash sanasi", exp), h("label", { class: "field" }, "Rol", role),
-    h("label", { class: "row" }, h("span", { class: "switch" }, banned, h("span", {})), "Bloklangan")),
-  [h("button", { class: "btn primary", type: "button", onclick: async () => {
-    const { error } = await sb.from("profiles").update({ credits: Number(credits.value), plan: plan.value, plan_expires_at: exp.value ? new Date(exp.value + "T23:59:59").toISOString() : null, role: role.value, banned: banned.checked }).eq("id", u.id);
-    if (error) return toast(error.message, "bad");
+  const info = h("div", { class: "muted", style: { fontSize: "13px" } }, "Yuklanmoqda…");
+  adm("user-detail", { id: u.id }).then((d) => info.replaceChildren(
+    h("div", {}, `Chatlar: ${d.chats ?? 0} · Generatsiyalar (oxirgi 30): ${d.gens?.length ?? 0} · To‘lovlar: ${d.payments?.length ?? 0}`),
+    ...(d.gens ?? []).slice(0, 6).map((g) => h("div", { class: "ell" }, `${ago(g.created_at)} · ${g.kind} · ${g.status} · ${g.prompt ?? ""}`)))).catch(() => {});
+  const m = modal(u.full_name || u.email, h("div", { class: "col" },
+    h("small", { class: "muted" }, u.email, u.phone ? " · " + u.phone : ""),
+    h("label", { class: "field" }, "Kreditlar", credits), h("label", { class: "field" }, "Tarif", plan), h("label", { class: "field" }, "Tarif tugash sanasi", exp),
+    h("label", { class: "row" }, h("span", { class: "switch" }, banned, h("span", {})), "Bloklangan"), info),
+  [h("button", { class: "btn primary", type: "button", onclick: safe(async () => {
+    await adm("user-update", { id: u.id, credits: Number(credits.value), plan: plan.value, plan_expires_at: exp.value ? new Date(exp.value + "T23:59:59").toISOString() : null, banned: banned.checked });
     toast("Saqlandi"); m.close(); reload();
-  } }, "Saqlash")]);
+  }) }, "Saqlash")]);
 }
 
-async function payments(body) {
-  const box = h("div", {});
-  let filter = "pending";
-  const seg = h("div", { class: "seg" });
-  const drawSeg = () => seg.replaceChildren(...[["pending", "Kutilmoqda"], ["approved", "Tasdiqlangan"], ["rejected", "Rad etilgan"], ["all", "Hammasi"]].map(([v, l]) => h("button", { type: "button", class: v === filter ? "on" : "", onclick: () => { filter = v; drawSeg(); load(); } }, l)));
-  const decide = async (r, approve) => {
-    const note = approve ? "" : (prompt("Rad etish sababi (foydalanuvchi ko‘radi):") ?? "");
-    if (!approve && note === null) return;
-    const { data, error } = await sb.rpc("afeks_decide_payment", { p_id: r.id, p_approve: approve, p_note: note || null });
-    if (error || data?.ok === false) return toast(error?.message ?? data?.error ?? "Xato", "bad");
-    toast(approve ? `Tasdiqlandi: +${r.credits} kredit` : "Rad etildi"); load();
-  };
+// ---------------------------------------------------------------- Xabar va takliflar
+async function messages(b) {
+  const f = { kind: "offer", title: "", body: "", cta_label: "", cta_url: "", promo_code: "", app: true, telegram: true, when: "", expires: "", target: selected.size ? "selected" : "all", plan: "" };
+  const inp = (k, ph, type = "text") => { const el = h(type === "textarea" ? "textarea" : "input", { class: type === "textarea" ? "textarea" : "input", rows: "4", type, placeholder: ph, oninput: (e) => (f[k] = e.target.value) }); el.value = f[k]; return el; };
+  const chk = (k, l) => h("label", { class: "row", style: { fontSize: "14px" } }, h("input", { type: "checkbox", checked: f[k], onchange: (e) => (f[k] = e.target.checked) }), l);
+  const targetSel = h("select", { class: "select", onchange: (e) => (f.target = e.target.value) },
+    [["selected", `Tanlangan foydalanuvchilar (${selected.size})`], ["all", "Hammaga"], ["plan", "Tarif bo‘yicha"]].map(([v, l]) => h("option", { value: v, selected: v === f.target, disabled: v === "selected" && !selected.size }, l)));
+  const planSel = h("select", { class: "select", onchange: (e) => (f.plan = e.target.value) }, ["free", "pro", "ultra"].map((p) => h("option", {}, p)));
+  f.plan = "free";
+  const list = h("div", {});
+  const sendBtn = h("button", { class: "btn primary", type: "button" }, icon("send"), "Yuborish");
+  sendBtn.onclick = safe(async () => {
+    if (!f.title.trim()) return toast("Sarlavha yozing", "bad");
+    const channels = [f.app && "app", f.telegram && "telegram"].filter(Boolean);
+    const payload = { kind: f.kind, title: f.title, body: f.body, cta_label: f.cta_label, cta_url: f.cta_url, promo_code: f.promo_code, channels,
+      send_at: f.when ? new Date(f.when).toISOString() : null, expires_at: f.expires ? new Date(f.expires).toISOString() : null };
+    if (f.target === "selected") payload.user_ids = [...selected];
+    if (f.target === "plan") payload.audience_plan = f.plan;
+    if (f.target !== "selected" && !confirm(f.target === "all" ? "Barcha foydalanuvchilarga yuborilsinmi?" : `${f.plan} tarifidagi hammaga yuborilsinmi?`)) return;
+    sendBtn.disabled = true;
+    const d = await adm("notify", payload).finally(() => (sendBtn.disabled = false));
+    toast(`Yaratildi: ${d.created}${d.tg_sent ? ` · Telegram: ${d.tg_sent}` : ""}${f.when ? " · rejalashtirildi" : ""}`);
+    if (f.target === "selected") selected.clear();
+    load();
+  });
+  b.append(h("div", { class: "adm-grid" },
+    h("div", { class: "card col" },
+      h("b", {}, "Yangi xabar yoki taklif"),
+      h("div", { class: "row" }, h("label", { class: "field grow" }, "Kimga", targetSel), h("label", { class: "field" }, "Tarif", planSel),
+        h("label", { class: "field" }, "Turi", h("select", { class: "select", onchange: (e) => (f.kind = e.target.value) }, [["offer", "Taklif"], ["message", "Xabar"], ["update", "Yangilik"]].map(([v, l]) => h("option", { value: v }, l))))),
+      h("label", { class: "field" }, "Sarlavha", inp("title", "Masalan: Siz uchun Pro tarifga 50% chegirma")),
+      h("label", { class: "field" }, "Matn", inp("body", "Taklif tafsilotlari…", "textarea")),
+      h("div", { class: "row" }, h("label", { class: "field grow" }, "Tugma matni", inp("cta_label", "Pro’ni ochish")), h("label", { class: "field grow" }, "Tugma havolasi", inp("cta_url", "https://afekis.github.io/afeks-design/#/settings/billing"))),
+      h("label", { class: "field" }, "Promo-kod (ixtiyoriy)", inp("promo_code", "PRO50")),
+      h("div", { class: "row" }, h("label", { class: "field grow" }, "Qachon (bo‘sh — hozir)", inp("when", "", "datetime-local")), h("label", { class: "field grow" }, "Amal qilish muddati", inp("expires", "", "datetime-local"))),
+      h("div", { class: "row" }, h("span", { class: "muted" }, "Qayerda:"), chk("app", "Saytda (oyna)"), chk("telegram", "Telegram bot orqali")),
+      h("small", { class: "muted" }, "Telegram — faqat telefon/Telegram orqali kirgan foydalanuvchilarga boradi. Rejalashtirilgan xabarlar har 5 daqiqada yuboriladi."),
+      h("div", {}, sendBtn)),
+    h("div", {}, h("b", {}, "Yuborilganlar"), list)));
   async function load() {
-    let q = sb.from("payment_requests").select("*, profiles(email,full_name)").order("created_at", { ascending: false }).limit(200);
-    if (filter !== "all") q = q.eq("status", filter);
-    const { data, error } = await q;
-    if (error) return box.replaceChildren(h("div", { class: "notice bad" }, error.message));
-    const sum = (data ?? []).filter((r) => r.status === "approved").reduce((a, r) => a + (r.amount_uzs ?? 0), 0);
-    box.replaceChildren(
-      filter === "approved" ? h("div", { class: "kpi", style: { marginBottom: "12px" } }, h("span", {}, "Tasdiqlangan tushum"), h("b", {}, sum.toLocaleString("ru-RU") + " so‘m")) : null,
-      !data?.length ? h("p", { class: "muted" }, "So‘rov yo‘q.") : h("div", { class: "tbl-wrap" }, h("table", { class: "tbl" },
-        h("thead", {}, h("tr", {}, ["Vaqt", "Foydalanuvchi", "Paket", "Summa", "Chek", "Izoh", "Holat", ""].map((t) => h("th", {}, t)))),
-        h("tbody", {}, data.map((r) => h("tr", {},
-          h("td", { class: "muted" }, fmtDate(r.created_at)), h("td", {}, r.profiles?.full_name ?? "", h("br"), h("small", { class: "muted" }, r.profiles?.email ?? "")),
-          h("td", {}, r.title), h("td", {}, h("b", {}, (r.amount_uzs ?? 0).toLocaleString("ru-RU"))),
-          h("td", {}, r.receipt_url ? h("a", { href: r.receipt_url, target: "_blank", rel: "noopener" }, "ko‘rish") : "—"),
-          h("td", { style: { maxWidth: "220px", fontSize: "13px" } }, r.note ?? ""),
-          h("td", {}, h("span", { class: "badge " + ({ approved: "ok", rejected: "bad" }[r.status] ?? "acc") }, r.status)),
-          h("td", {}, r.status === "pending" ? h("div", { class: "row" }, h("button", { class: "btn sm primary", type: "button", onclick: () => decide(r, true) }, icon("check"), "Tasdiqlash"), h("button", { class: "btn sm danger", type: "button", onclick: () => decide(r, false) }, "Rad")) : h("small", { class: "muted" }, r.admin_note ?? ""))))))));
+    const d = await adm("notifications").catch(() => []);
+    list.replaceChildren(...(d.length ? d.map((n) => h("div", { class: "adm-msg" },
+      h("div", { class: "row" }, h("span", { class: "badge acc" }, n.kind), h("b", { class: "grow ell" }, n.title),
+        h("button", { class: "icon-btn sm danger", type: "button", "aria-label": "O‘chirish", onclick: safe(async () => { if (confirm("O‘chirilsinmi?")) { await adm("notification-delete", { id: n.id }); load(); } }) }, icon("trash"))),
+      h("small", { class: "muted" }, `${n.user_id ? (n.profiles?.full_name || n.profiles?.email || "1 foydalanuvchi") : n.audience_plan ? n.audience_plan + " tarifi" : "Hammaga"} · ${n.channels.join("+")} · ${new Date(n.send_at) > new Date() ? "⏰ " + fmtDate(n.send_at) : ago(n.send_at)}`),
+      h("small", {}, `👁 ${n.reads} o‘qildi · 🖱 ${n.clicks} bosildi${n.channels.includes("telegram") ? ` · TG: ${n.tg_sent_at ? n.tg_sent_count : "kutilmoqda"}` : ""}`))) : [h("p", { class: "muted" }, "Hali yo‘q.")]));
   }
-  body.append(h("div", { class: "row" }, h("h2", { style: { fontSize: "20px", margin: 0 } }, "To‘lov so‘rovlari"), h("span", { class: "spacer" }), seg), box);
+  load();
+}
+
+// ---------------------------------------------------------------- Reklama
+async function ads(b) {
+  const list = h("div", {});
+  b.append(h("div", { class: "row", style: { marginBottom: "12px" } }, h("p", { class: "muted grow", style: { margin: 0 } }, "Reklama faqat tanlangan tariflarda (odatda Free) javob ostida “Homiy” kartasi bo‘lib chiqadi. Har foydalanuvchi bir marta ko‘radi; karta 2–3 daqiqadan keyin o‘zi yo‘qoladi."),
+    h("button", { class: "btn primary", type: "button", onclick: () => editAd({}, load) }, icon("plus"), "Yangi reklama")), list);
+  async function load() {
+    const d = await adm("ads").catch(() => []);
+    list.replaceChildren(!d.length ? h("p", { class: "muted" }, "Reklama yo‘q — Free foydalanuvchilar oddiy dizaynni ko‘radi.") : h("div", { class: "tbl-wrap" }, h("table", { class: "tbl" },
+      h("thead", {}, h("tr", {}, ["", "Reklama", "Tariflar", "Ko‘rildi", "Bosildi", "CTR", "Holat", ""].map((t) => h("th", {}, t)))),
+      h("tbody", {}, d.map((a) => h("tr", {},
+        h("td", {}, a.image_url ? h("img", { src: a.image_url, alt: "", style: { width: "56px", height: "40px", objectFit: "cover", borderRadius: "8px" } }) : ""),
+        h("td", {}, h("b", {}, a.title), h("br"), h("small", { class: "muted" }, a.advertiser, " · ", a.url)),
+        h("td", {}, a.plans.join(", ")), h("td", {}, a.views), h("td", {}, a.clicks), h("td", {}, a.views ? ((a.clicks / a.views) * 100).toFixed(1) + "%" : "—"),
+        h("td", {}, h("span", { class: "badge " + (a.active ? "ok" : "") }, a.active ? "faol" : "o‘chiq")),
+        h("td", {}, h("div", { class: "row", style: { flexWrap: "nowrap" } },
+          h("button", { class: "btn sm", type: "button", onclick: () => editAd(a, load) }, "Tahrirlash"),
+          h("button", { class: "btn sm", type: "button", onclick: safe(async () => { await adm("ad-save", { id: a.id, title: a.title, url: a.url, active: !a.active }); load(); }) }, a.active ? "O‘chirish" : "Yoqish"),
+          h("button", { class: "icon-btn sm danger", type: "button", "aria-label": "O‘chirish", onclick: safe(async () => { if (confirm("Reklama butunlay o‘chirilsinmi?")) { await adm("ad-delete", { id: a.id }); load(); } }) }, icon("trash"))))))))));
+  }
+  load();
+}
+function editAd(a, reload) {
+  const f = { advertiser: "", title: "", body: "", image_url: "", cta_label: "Batafsil", url: "", plans: ["free"], active: true, display_seconds: 150, ends_at: "", ...a };
+  const inp = (k, l, ph, type = "text") => { const el = h(type === "textarea" ? "textarea" : "input", { class: type === "textarea" ? "textarea" : "input", rows: "3", type, placeholder: ph, oninput: (e) => (f[k] = type === "number" ? Number(e.target.value) : e.target.value) }); el.value = k === "ends_at" && f[k] ? String(f[k]).slice(0, 16) : (f[k] ?? ""); return h("label", { class: "field" }, l, el); };
+  const prev = h("div", {});
+  const drawPrev = () => prev.replaceChildren(adCard(f, true));
+  const m = modal(a.id ? "Reklamani tahrirlash" : "Yangi reklama", h("div", { class: "col", oninput: drawPrev },
+    inp("advertiser", "Reklama beruvchi", "Kompaniya nomi"), inp("title", "Sarlavha", "Qisqa va aniq"), inp("body", "Matn", "1–2 gap", "textarea"),
+    inp("image_url", "Rasm havolasi (ixtiyoriy)", "https://…"), h("div", { class: "row" }, inp("cta_label", "Tugma", "Batafsil"), inp("url", "Havola", "https://…")),
+    h("div", { class: "row" }, h("span", { class: "muted" }, "Tariflar:"), ["free", "pro", "ultra"].map((p) => h("label", { class: "row", style: { fontSize: "14px" } }, h("input", { type: "checkbox", checked: f.plans.includes(p), onchange: (e) => { f.plans = e.target.checked ? [...new Set([...f.plans, p])] : f.plans.filter((x) => x !== p); } }), p))),
+    h("div", { class: "row" }, inp("display_seconds", "Ko‘rinish vaqti (soniya)", "150", "number"), inp("ends_at", "Tugash sanasi", "", "datetime-local")),
+    h("b", {}, "Ko‘rinishi:"), prev),
+  [h("button", { class: "btn primary", type: "button", onclick: safe(async () => {
+    await adm("ad-save", { ...f, ends_at: f.ends_at ? new Date(f.ends_at).toISOString() : null, display_seconds: Math.min(600, Math.max(60, Number(f.display_seconds) || 150)) });
+    toast("Saqlandi"); m.close(); reload();
+  }) }, "Saqlash")]);
+  m.box.style.width = "min(640px,100%)";
+  drawPrev();
+}
+export function adCard(a, preview = false) {
+  return h("div", { class: "ad-card" + (preview ? " preview" : "") },
+    h("div", { class: "ad-head" }, h("span", {}, "Homiy"), a.advertiser ? h("span", { class: "muted" }, "· " + a.advertiser) : null),
+    h("a", { class: "ad-main", href: a.url || "#", target: "_blank", rel: "noopener sponsored" },
+      a.image_url ? h("img", { src: a.image_url, alt: "" }) : null,
+      h("div", { class: "ad-txt" }, h("b", {}, a.title || "Sarlavha"), a.body ? h("p", {}, a.body) : null, h("span", { class: "ad-cta" }, a.cta_label || "Batafsil", " →"))));
+}
+
+// ---------------------------------------------------------------- To'lovlar
+async function payments(b) {
+  let status = "pending";
+  const box = h("div", {});
+  const seg = h("div", { class: "seg" });
+  const drawSeg = () => seg.replaceChildren(...[["pending", "Kutilmoqda"], ["approved", "Tasdiqlangan"], ["rejected", "Rad etilgan"], ["all", "Hammasi"]].map(([v, l]) => h("button", { type: "button", class: v === status ? "on" : "", onclick: () => { status = v; drawSeg(); load(); } }, l)));
+  const decide = safe(async (r, approve) => {
+    const note = approve ? null : prompt("Rad etish sababi (foydalanuvchi ko‘radi):");
+    if (!approve && note === null) return;
+    const d = await adm("payment-decide", { id: r.id, approve, note });
+    if (d.ok === false) return toast(d.error, "bad");
+    toast(approve ? "Tasdiqlandi — foydalanuvchiga xabar ketdi" : "Rad etildi"); load();
+  });
+  async function load() {
+    const d = await adm("payments", { status }).catch(() => []);
+    box.replaceChildren(!d.length ? h("p", { class: "muted" }, "So‘rov yo‘q.") : h("div", { class: "tbl-wrap" }, h("table", { class: "tbl" },
+      h("thead", {}, h("tr", {}, ["Vaqt", "Foydalanuvchi", "Paket", "Summa", "Chek", "Izoh", "Holat", ""].map((t) => h("th", {}, t)))),
+      h("tbody", {}, d.map((r) => h("tr", {},
+        h("td", { class: "muted" }, fmtDate(r.created_at)), h("td", {}, r.profiles?.full_name ?? "", h("br"), h("small", { class: "muted" }, r.profiles?.email ?? "")),
+        h("td", {}, r.title), h("td", {}, h("b", {}, som(r.amount_uzs))),
+        h("td", {}, r.receipt_url ? h("a", { href: r.receipt_url, target: "_blank", rel: "noopener" }, "ko‘rish") : "—"), h("td", { style: { maxWidth: "200px", fontSize: "13px" } }, r.note ?? ""),
+        h("td", {}, h("span", { class: "badge " + ({ approved: "ok", rejected: "bad" }[r.status] ?? "acc") }, r.status)),
+        h("td", {}, r.status === "pending" ? h("div", { class: "row", style: { flexWrap: "nowrap" } }, h("button", { class: "btn sm primary", type: "button", onclick: () => decide(r, true) }, icon("check"), "Tasdiqlash"), h("button", { class: "btn sm danger", type: "button", onclick: () => decide(r, false) }, "Rad")) : h("small", { class: "muted" }, r.admin_note ?? ""))))))));
+  }
+  b.append(seg, h("div", { style: { marginTop: "12px" } }, box));
   drawSeg(); load();
 }
 
-function randCode() {
-  const a = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-  return "AFEKS-" + Array.from({ length: 6 }, () => a[Math.floor(Math.random() * a.length)]).join("");
-}
-
-async function promo(body) {
-  const code = h("input", { class: "input mono", value: randCode() });
-  const credits = h("input", { class: "input", type: "number", min: "0", value: "100" });
-  const plan = h("select", { class: "select" }, h("option", { value: "" }, "Tarif bermaydi"), h("option", { value: "pro" }, "Pro"), h("option", { value: "business" }, "Biznes"));
-  const planDays = h("input", { class: "input", type: "number", min: "0", value: "30" });
-  const maxUses = h("input", { class: "input", type: "number", min: "1", placeholder: "Cheksiz" });
-  const starts = h("input", { class: "input", type: "datetime-local" });
-  const durSel = h("select", { class: "select" }, [["", "Muddatsiz"], ["1", "1 kun"], ["3", "3 kun"], ["7", "7 kun"], ["14", "14 kun"], ["30", "30 kun"], ["90", "90 kun"], ["custom", "Aniq sana…"]].map(([v, l]) => h("option", { value: v }, l)));
-  const expires = h("input", { class: "input hidden", type: "datetime-local" });
-  durSel.onchange = () => expires.classList.toggle("hidden", durSel.value !== "custom");
-  const note = h("input", { class: "input", placeholder: "Izoh: masalan, Instagram konkursi" });
+// ---------------------------------------------------------------- Promo
+async function promo(b) {
+  const f = { code: "", credits: 50, plan: "", plan_days: 0, max_uses: 100, expires_at: "", note: "" };
+  const inp = (k, l, type = "text") => { const el = h("input", { class: "input", type, oninput: (e) => (f[k] = type === "number" ? Number(e.target.value) : e.target.value) }); el.value = f[k]; return h("label", { class: "field" }, l, el); };
   const list = h("div", {});
-
-  body.append(h("form", { class: "card col", onsubmit: async (e) => {
-    e.preventDefault();
-    const st = starts.value ? new Date(starts.value) : new Date();
-    let ex = null;
-    if (durSel.value === "custom") ex = expires.value ? new Date(expires.value).toISOString() : null;
-    else if (durSel.value) ex = new Date(st.getTime() + Number(durSel.value) * 86400_000).toISOString();
-    const { error } = await sb.from("promo_codes").insert({
-      code: code.value.trim().toUpperCase(), credits: Number(credits.value) || 0, plan: plan.value || null, plan_days: plan.value ? Number(planDays.value) || 0 : 0,
-      max_uses: maxUses.value ? Number(maxUses.value) : null, starts_at: st.toISOString(), expires_at: ex, note: note.value || null, created_by: state.user.id,
-    });
-    if (error) return toast(/duplicate/.test(error.message) ? "Bu kod allaqachon bor" : error.message, "bad");
-    toast("Promo-kod yaratildi: " + code.value);
-    navigator.clipboard?.writeText(code.value.trim().toUpperCase());
-    code.value = randCode();
-    load();
-  } },
-    h("b", { style: { fontSize: "17px" } }, "Yangi promo-kod"),
-    h("div", { class: "grid", style: { gridTemplateColumns: "repeat(auto-fit,minmax(200px,1fr))" } },
-      h("label", { class: "field" }, "Kod", h("div", { class: "row", style: { flexWrap: "nowrap" } }, code, h("button", { class: "icon-btn", type: "button", "aria-label": "Yangi kod", onclick: () => (code.value = randCode()) }, icon("refresh")))),
-      h("label", { class: "field" }, "Kredit", credits),
-      h("label", { class: "field" }, "Tarif", plan),
-      h("label", { class: "field" }, "Tarif necha kunga", planDays),
-      h("label", { class: "field" }, "Necha marta ishlatiladi", maxUses),
-      h("label", { class: "field" }, "Boshlanish (bo‘sh — hozir)", starts),
-      h("label", { class: "field" }, "Amal qilish muddati", durSel, expires),
-      h("label", { class: "field" }, "Izoh", note)),
-    h("div", {}, h("button", { class: "btn primary", type: "submit" }, icon("gift"), "Yaratish"))),
-  h("h3", { style: { fontSize: "18px" } }, "Barcha promo-kodlar"), list);
-
+  b.append(h("div", { class: "card col" }, h("b", {}, "Yangi promo-kod"),
+    h("div", { class: "row" }, inp("code", "Kod (bo‘sh — avtomatik)"), inp("credits", "Kredit", "number"), h("label", { class: "field" }, "Tarif", h("select", { class: "select", onchange: (e) => (f.plan = e.target.value) }, [["", "—"], ["pro", "Pro"], ["ultra", "Ultra"]].map(([v, l]) => h("option", { value: v }, l)))),
+      inp("plan_days", "Tarif kunlari", "number"), inp("max_uses", "Necha marta", "number"), inp("expires_at", "Tugash vaqti", "datetime-local")),
+    inp("note", "Izoh"),
+    h("div", {}, h("button", { class: "btn primary", type: "button", onclick: safe(async () => {
+      const code = f.code.trim() || "AFEKS-" + Math.random().toString(36).slice(2, 8).toUpperCase();
+      await adm("promo-save", { ...f, code, plan: f.plan || null, expires_at: f.expires_at ? new Date(f.expires_at).toISOString() : null });
+      toast("Yaratildi: " + code); load();
+    }) }, icon("plus"), "Yaratish"))), h("div", { style: { marginTop: "16px" } }, list));
   async function load() {
-    const { data } = await sb.from("promo_codes").select("*").order("created_at", { ascending: false });
-    const now = Date.now();
+    const d = await adm("promos").catch(() => []);
     list.replaceChildren(h("div", { class: "tbl-wrap" }, h("table", { class: "tbl" },
       h("thead", {}, h("tr", {}, ["Kod", "Beradi", "Ishlatilgan", "Muddat", "Holat", ""].map((t) => h("th", {}, t)))),
-      h("tbody", {}, (data ?? []).map((c) => {
-        const expired = c.expires_at && new Date(c.expires_at).getTime() < now;
-        const full = c.max_uses && c.used_count >= c.max_uses;
-        const notYet = new Date(c.starts_at).getTime() > now;
-        const st = !c.active ? ["O‘chirilgan", ""] : expired ? ["Muddati tugagan", "bad"] : full ? ["Limit tugagan", "warn"] : notYet ? ["Kutilmoqda", "acc"] : ["Faol", "ok"];
-        return h("tr", {},
-          h("td", {}, h("b", { class: "mono" }, c.code), c.note ? h("div", { class: "muted", style: { fontSize: "12px" } }, c.note) : null),
-          h("td", {}, `+${c.credits} kredit`, c.plan ? h("div", { class: "muted", style: { fontSize: "12px" } }, `${c.plan} · ${c.plan_days} kun`) : null),
-          h("td", {}, `${c.used_count} / ${c.max_uses ?? "∞"}`),
-          h("td", { style: { fontSize: "13px" } }, fmtDate(c.starts_at), h("br"), "→ ", c.expires_at ? fmtDate(c.expires_at) : "muddatsiz",
-            c.expires_at && !expired ? h("div", { class: "muted" }, "qoldi: " + Math.ceil((new Date(c.expires_at).getTime() - now) / 86400_000) + " kun") : null),
-          h("td", {}, h("span", { class: "badge " + st[1] }, st[0])),
-          h("td", {}, h("div", { class: "row", style: { flexWrap: "nowrap" } },
-            h("button", { class: "btn sm", type: "button", onclick: () => { navigator.clipboard.writeText(c.code); toast("Nusxa olindi"); } }, icon("copy")),
-            h("button", { class: "btn sm", type: "button", onclick: async () => { await sb.from("promo_codes").update({ active: !c.active }).eq("id", c.id); load(); } }, c.active ? "O‘chirish" : "Yoqish"),
-            h("button", { class: "btn sm danger", type: "button", "aria-label": "Butunlay o‘chirish", onclick: async () => { if (!confirm(c.code + " butunlay o‘chirilsinmi?")) return; await sb.from("promo_codes").delete().eq("id", c.id); load(); } }, icon("trash")))));
-      })))));
+      h("tbody", {}, d.map((c) => h("tr", {}, h("td", { class: "mono" }, h("b", {}, c.code)), h("td", {}, `${c.credits} kredit${c.plan ? ` + ${c.plan} ${c.plan_days} kun` : ""}`),
+        h("td", {}, `${c.used_count}/${c.max_uses ?? "∞"}`), h("td", { class: "muted" }, c.expires_at ? fmtDate(c.expires_at) : "—"),
+        h("td", {}, h("span", { class: "badge " + (c.active ? "ok" : "") }, c.active ? "faol" : "o‘chiq")),
+        h("td", {}, h("div", { class: "row", style: { flexWrap: "nowrap" } },
+          h("button", { class: "btn sm", type: "button", onclick: () => { navigator.clipboard.writeText(c.code); toast("Nusxalandi"); } }, icon("copy")),
+          h("button", { class: "btn sm", type: "button", onclick: safe(async () => { await adm("promo-save", { id: c.id, active: !c.active }); load(); }) }, c.active ? "O‘chirish" : "Yoqish"),
+          h("button", { class: "icon-btn sm danger", type: "button", "aria-label": "O‘chirish", onclick: safe(async () => { if (confirm(c.code + " o‘chirilsinmi?")) { await adm("promo-delete", { id: c.id }); load(); } }) }, icon("trash"))))))))));
   }
   load();
 }
 
-async function gens(body) {
-  const box = h("div", {});
-  let onlyErr = false;
-  const load = async () => {
-    let q = sb.from("generations").select("*, profiles(email)").order("created_at", { ascending: false }).limit(150);
-    if (onlyErr) q = q.eq("status", "error");
-    const { data } = await q;
-    box.replaceChildren(h("div", { class: "tbl-wrap" }, h("table", { class: "tbl" },
-      h("thead", {}, h("tr", {}, ["Vaqt", "Foydalanuvchi", "Turi", "Provayder / model", "Holat", "Davom.", "Natija / xato"].map((t) => h("th", {}, t)))),
-      h("tbody", {}, (data ?? []).map((g) => h("tr", {},
-        h("td", { class: "muted", style: { whiteSpace: "nowrap" } }, ago(g.created_at)),
-        h("td", { style: { fontSize: "13px" } }, g.profiles?.email ?? "—"),
-        h("td", {}, g.kind),
-        h("td", { class: "mono" }, `${g.provider ?? ""}`, h("br"), h("small", { class: "muted" }, g.model ?? "")),
-        h("td", {}, h("span", { class: "badge " + (g.status === "ok" ? "ok" : "bad") }, g.status)),
-        h("td", { class: "muted" }, g.duration_ms ? (g.duration_ms / 1000).toFixed(1) + "s" : ""),
-        h("td", { style: { maxWidth: "360px", fontSize: "12px" } }, g.result_url ? h("a", { href: g.result_url, target: "_blank", rel: "noopener" }, "ochish") : h("span", { style: { color: "var(--bad)" } }, (g.error ?? "").slice(0, 220)))))))));
-  };
-  body.append(h("label", { class: "row" }, h("span", { class: "switch" }, h("input", { type: "checkbox", onchange: (e) => { onlyErr = e.target.checked; load(); } }), h("span", {})), "Faqat xatolar"), box);
+// ---------------------------------------------------------------- Narx va tariflar
+async function pricing(b) {
+  const s = await adm("settings-get").catch(() => ({}));
+  const save = (key, value) => safe(async () => { await adm("settings-set", { key, value }); toast("Saqlandi"); })();
+  const COSTS = [["chat_2_5", "AFEKS 2.5 javobi"], ["chat_3_1_pro", "AFEKS 3.1 Pro javobi"], ["chat_3_5_pro", "AFEKS 3.5 Pro javobi"], ["web_search", "Internet qidiruvi"], ["image", "Rasm (1 ta)"], ["slides", "Prezentatsiya"], ["slide_image", "Slayd/sahna rasmi"], ["motion", "Motion video ssenariy"], ["video", "AI video"], ["research", "Assignment"], ["voice", "Ovozni matnga"], ["clone_tts", "Klon ovoz (bo‘lak)"]];
+  const costs = { ...(s.costs ?? {}) };
+  const limits = JSON.parse(JSON.stringify(s.limits ?? {}));
+  let topup = JSON.parse(JSON.stringify(s.topup ?? []));
+  const plans = JSON.parse(JSON.stringify(s.plans ?? {}));
+  const num = (obj, k, w = "90px") => { const el = h("input", { class: "input", type: "number", min: "0", value: obj[k] ?? 0, style: { width: w }, oninput: (e) => (obj[k] = Number(e.target.value)) }); return el; };
+  const tbox = h("div", {});
+  const drawTopup = () => tbox.replaceChildren(h("div", { class: "tbl-wrap" }, h("table", { class: "tbl" },
+    h("thead", {}, h("tr", {}, ["ID", "Nomi", "Kredit", "Narx (so‘m)", "Tarif", "Kun", ""].map((t) => h("th", {}, t)))),
+    h("tbody", {}, topup.map((t, i) => h("tr", {},
+      h("td", {}, h("input", { class: "input", value: t.id, style: { width: "90px" }, oninput: (e) => (t.id = e.target.value) })),
+      h("td", {}, h("input", { class: "input", value: t.title, oninput: (e) => (t.title = e.target.value) })),
+      h("td", {}, num(t, "credits")), h("td", {}, num(t, "amount_uzs", "120px")),
+      h("td", {}, h("select", { class: "select", style: { width: "auto" }, onchange: (e) => { t.plan = e.target.value || undefined; } }, [["", "—"], ["pro", "pro"], ["ultra", "ultra"]].map(([v, l]) => h("option", { value: v, selected: (t.plan ?? "") === v }, l)))),
+      h("td", {}, num(t, "plan_days", "70px")),
+      h("td", {}, h("button", { class: "icon-btn sm danger", type: "button", "aria-label": "O‘chirish", onclick: () => { topup.splice(i, 1); drawTopup(); } }, icon("trash")))))))),
+    h("div", { class: "row", style: { marginTop: "8px" } }, h("button", { class: "btn sm", type: "button", onclick: () => { topup.push({ id: "c" + Date.now().toString(36).slice(-4), title: "Yangi paket", credits: 100, amount_uzs: 10000 }); drawTopup(); } }, icon("plus"), "Paket qo‘shish"),
+      h("button", { class: "btn primary sm", type: "button", onclick: () => save("topup", topup.map((t) => ({ ...t, plan: t.plan || undefined, plan_days: t.plan ? t.plan_days || 30 : undefined }))) }, "Saqlash")));
+  drawTopup();
+  const pinfo = h("textarea", { class: "textarea", rows: "4" }); pinfo.value = typeof s.payment_info === "string" ? s.payment_info : "";
+  b.append(
+    h("div", { class: "card col" }, h("b", {}, "Narxlar (kredit)"),
+      h("div", { class: "adm-costs" }, COSTS.map(([k, l]) => h("label", { class: "field" }, l, num(costs, k)))),
+      h("div", {}, h("button", { class: "btn primary", type: "button", onclick: () => save("costs", costs) }, "Saqlash"))),
+    h("div", { class: "card col", style: { marginTop: "14px" } }, h("b", {}, "Tarif limitlari"),
+      h("div", { class: "tbl-wrap" }, h("table", { class: "tbl" }, h("thead", {}, h("tr", {}, ["Tarif", "Daqiqasiga", "Kuniga", "Kredit/oy", "Narx matni"].map((t) => h("th", {}, t)))),
+        h("tbody", {}, ["free", "pro", "ultra"].map((p) => { limits[p] ??= {}; plans[p] ??= {}; return h("tr", {}, h("td", {}, h("span", { class: "plan-badge plan-" + p }, p)), h("td", {}, num(limits[p], "per_minute")), h("td", {}, num(limits[p], "per_day")), h("td", {}, num(limits[p], "credits_month")),
+          h("td", {}, h("input", { class: "input", value: plans[p].price ?? "", oninput: (e) => (plans[p].price = e.target.value) }))); })))),
+      h("div", {}, h("button", { class: "btn primary", type: "button", onclick: () => { save("limits", { ...limits, business: limits.ultra }); save("plans", plans); } }, "Saqlash"))),
+    h("div", { class: "card col", style: { marginTop: "14px" } }, h("b", {}, "Kredit paketlari va oylik tarif narxlari"), tbox),
+    h("div", { class: "card col", style: { marginTop: "14px" } }, h("b", {}, "To‘lov rekvizitlari"), h("small", { class: "muted" }, "Foydalanuvchi to‘lov oynasida ko‘radi."), pinfo,
+      h("div", {}, h("button", { class: "btn primary", type: "button", onclick: () => save("payment_info", pinfo.value) }, "Saqlash"))));
+}
+
+// ---------------------------------------------------------------- API va modellar
+async function api(b) {
+  const s = await adm("settings-get").catch(() => ({}));
+  const list = h("div", {});
+  const KNOWN = ["GROQ_API_KEY", "GEMINI_API_KEY", "OPENROUTER_API_KEY", "POLLINATIONS_API_KEY", "HF_TOKEN", "TELEGRAM_BOT_TOKEN", "BREVO_API_KEY", "SAMBANOVA_API_KEY", "MISTRAL_API_KEY", "CF_WORKER_KEY"];
+  const name = h("input", { class: "input mono", placeholder: "KALIT_NOMI", list: "known-keys", style: { textTransform: "uppercase" } });
+  const val = h("input", { class: "input mono", type: "password", autocomplete: "off", placeholder: "Kalit qiymati" });
+  async function load() {
+    const d = await adm("secrets").catch(() => []);
+    list.replaceChildren(h("div", { class: "tbl-wrap" }, h("table", { class: "tbl" }, h("thead", {}, h("tr", {}, ["Nomi", "Oxiri", "Yangilangan", ""].map((t) => h("th", {}, t)))),
+      h("tbody", {}, d.map((k) => h("tr", {}, h("td", { class: "mono" }, k.name), h("td", { class: "mono muted" }, k.tail), h("td", { class: "muted" }, fmtDate(k.updated_at)),
+        h("td", {}, h("button", { class: "btn sm", type: "button", onclick: () => { name.value = k.name; val.focus(); } }, "Almashtirish"))))))));
+  }
+  const prov = h("textarea", { class: "textarea mono", rows: "5", spellcheck: "false" }); prov.value = JSON.stringify(s.providers ?? {}, null, 2);
+  const chains = h("textarea", { class: "textarea mono", rows: "18", spellcheck: "false" }); chains.value = JSON.stringify(s.models ?? {}, null, 2);
+  const health = h("div", {});
+  const saveJson = (key, ta) => safe(async () => { let v; try { v = JSON.parse(ta.value); } catch (e) { return toast("JSON xato: " + e.message, "bad"); } await adm("settings-set", { key, value: v }); toast("Saqlandi"); })();
+  b.append(
+    h("div", { class: "card col" }, h("b", {}, "API kalitlar (Supabase Vault’da shifrlangan)"),
+      h("small", { class: "muted" }, "Yangi kalit qo‘shing yoki eskisini almashtiring. Qiymat brauzerga qaytarilmaydi — faqat oxirgi 4 belgi ko‘rinadi."),
+      h("datalist", { id: "known-keys" }, KNOWN.map((k) => h("option", { value: k }))),
+      h("form", { class: "row", onsubmit: safe(async (e) => { e.preventDefault(); await adm("secret-set", { name: name.value, value: val.value }); val.value = ""; toast("Kalit saqlandi (1 daqiqada kuchga kiradi)"); load(); }) },
+        h("div", { style: { width: "260px" } }, name), h("div", { class: "grow" }, val), h("button", { class: "btn primary", type: "submit" }, "Saqlash")), list),
+    h("div", { class: "card col", style: { marginTop: "14px" } }, h("b", {}, "Yangi provayder (OpenAI-mos API)"),
+      h("small", { class: "muted" }, 'Masalan: {"deepseek":{"base":"https://api.deepseek.com/v1","key":"DEEPSEEK_API_KEY"}}. Keyin kalitni yuqorida qo‘shing va pastdagi zanjirlarga {"provider":"deepseek","model":"deepseek-chat"} deb yozing.'),
+      prov, h("div", {}, h("button", { class: "btn primary", type: "button", onclick: () => saveJson("providers", prov) }, "Saqlash"))),
+    h("div", { class: "card col", style: { marginTop: "14px" } }, h("div", { class: "row" }, h("b", { class: "grow" }, "Model zanjirlari"),
+      h("button", { class: "btn", type: "button", onclick: safe(async (e) => {
+        const btn = e.currentTarget; btn.disabled = true; health.replaceChildren(h("div", { class: "loading-box" }, h("div", { class: "spinner" }), "Tekshirilmoqda…"));
+        const d = await adm("health").finally(() => (btn.disabled = false));
+        health.replaceChildren(h("div", { class: "tbl-wrap" }, h("table", { class: "tbl" }, h("tbody", {}, d.results.map((r) => h("tr", {}, h("td", {}, r.provider), h("td", { class: "mono" }, r.model), h("td", {}, h("span", { class: "badge " + (r.ok ? "ok" : "bad") }, r.ok ? "ishlaydi" : "xato")), h("td", { class: "muted" }, r.ms ? r.ms + " ms" : ""), h("td", { style: { fontSize: "12px", color: "var(--bad)" } }, r.error ?? "")))))));
+      }) }, icon("bolt"), "Hammasini tekshirish")),
+      health, h("small", { class: "muted" }, "Tartib muhim: birinchisi ishlamasa keyingisi. Foydalanuvchilar faqat AFEKS nomlarini ko‘radi."), chains,
+      h("div", {}, h("button", { class: "btn primary", type: "button", onclick: () => saveJson("models", chains) }, "Saqlash"))));
   load();
 }
 
-async function models(body) {
-  const s = await loadAppSettings();
-  const ta = h("textarea", { class: "textarea mono", rows: "22", spellcheck: "false" });
-  ta.value = JSON.stringify(s.models ?? {}, null, 2);
-  const out = h("div", {});
-  const checkBtn = h("button", { class: "btn primary", type: "button", onclick: async () => {
-    checkBtn.disabled = true;
-    out.replaceChildren(h("div", { class: "loading-box" }, h("div", { class: "spinner" }), "Har bir provayder tekshirilmoqda… (20 soniyagacha)"));
-    try {
-      const d = await api("health", {});
-      out.replaceChildren(
-        h("b", {}, "API kalitlar (Supabase Secrets)"),
-        h("div", { class: "row", style: { margin: "8px 0 16px" } }, d.keys.map((k) => h("span", { class: "badge " + (k.set ? "ok" : "bad") }, (k.set ? "✓ " : "✗ ") + k.name))),
-        h("div", { class: "tbl-wrap" }, h("table", { class: "tbl" },
-          h("thead", {}, h("tr", {}, ["Provayder", "Model", "Holat", "Tezlik", "Xato"].map((t) => h("th", {}, t)))),
-          h("tbody", {}, d.results.map((r) => h("tr", {}, h("td", {}, r.provider), h("td", { class: "mono" }, r.model), h("td", {}, h("span", { class: "badge " + (r.ok ? "ok" : "bad") }, r.ok ? "ishlayapti" : "ishlamayapti")),
-            h("td", { class: "muted" }, r.ms ? r.ms + " ms" : ""), h("td", { style: { fontSize: "12px", color: "var(--bad)" } }, r.error ?? "")))))));
-    } catch (e) { out.replaceChildren(h("div", { class: "notice bad" }, e.message)); }
-    finally { checkBtn.disabled = false; }
-  } }, icon("bolt"), "Barcha modellarni tekshirish");
-
-  body.append(
-    h("div", { class: "card col" }, h("div", { class: "row" }, h("b", { style: { fontSize: "17px" } }, "Provayderlar holati"), h("span", { class: "spacer" }), checkBtn), out),
-    h("div", { class: "card col" },
-      h("b", { style: { fontSize: "17px" } }, "Model zanjirlari"),
-      h("p", { class: "muted", style: { margin: 0, fontSize: "14px" } }, "Tartib muhim: birinchisi ishlamasa keyingisi ishlaydi. provider: groq | gemini | sambanova | mistral | openrouter | pollinations | huggingface | cloudflare | colab. Model nomi eskirsa — shu yerda yangisini yozing, kod o‘zgartirish shart emas."),
-      ta,
-      h("div", {}, h("button", { class: "btn primary", type: "button", onclick: async () => {
-        let v; try { v = JSON.parse(ta.value); } catch (e) { return toast("JSON xato: " + e.message, "bad"); }
-        const { error } = await sb.from("app_settings").upsert({ key: "models", value: v, updated_at: new Date().toISOString() });
-        toast(error ? error.message : "Saqlandi (30 soniyada kuchga kiradi)", error ? "bad" : "");
-      } }, "Saqlash"))));
+// ---------------------------------------------------------------- Muammolar / generatsiyalar
+async function issues(b) {
+  let all = false;
+  const box = h("div", {});
+  async function load() {
+    const d = await adm("issues", { all }).catch(() => []);
+    box.replaceChildren(!d.length ? h("p", { class: "muted" }, "Muammo yo‘q 🎉") : h("div", { class: "list" }, d.map((it) => h("div", { class: "list-row", style: { alignItems: "flex-start" } },
+      h("span", { class: "badge " + (it.level === "error" ? "bad" : it.level === "warn" ? "warn" : "acc") }, it.level),
+      h("div", { class: "grow" }, h("b", {}, it.title), h("small", { class: "muted" }, `${ago(it.created_at)} · ${it.source ?? ""}`), it.details ? h("pre", { class: "adm-pre" }, it.details) : null),
+      it.resolved ? h("span", { class: "badge ok" }, "hal qilingan") : h("button", { class: "btn sm", type: "button", onclick: safe(async () => { await adm("issue-resolve", { id: it.id }); load(); }) }, icon("check"))))));
+  }
+  b.append(h("div", { class: "row", style: { marginBottom: "12px" } }, h("label", { class: "row" }, h("input", { type: "checkbox", onchange: (e) => { all = e.target.checked; load(); } }), "Hal qilinganlarni ham ko‘rsatish"), h("span", { class: "spacer" }),
+    h("button", { class: "btn", type: "button", onclick: safe(async () => { await adm("issue-resolve", { all: true }); load(); }) }, "Hammasini yopish")), box);
+  load();
+}
+async function gens(b) {
+  let errors = false;
+  const box = h("div", {});
+  async function load() {
+    const d = await adm("gens", { errors }).catch(() => []);
+    box.replaceChildren(h("div", { class: "tbl-wrap" }, h("table", { class: "tbl" },
+      h("thead", {}, h("tr", {}, ["Vaqt", "Foydalanuvchi", "Tur", "Provayder", "Holat", "Kredit", "Natija / xato"].map((t) => h("th", {}, t)))),
+      h("tbody", {}, d.map((g) => h("tr", {}, h("td", { class: "muted" }, ago(g.created_at)), h("td", {}, g.profiles?.email ?? "—"), h("td", {}, g.kind), h("td", { class: "mono", style: { fontSize: "12px" } }, `${g.provider ?? ""} ${g.model ?? ""}`),
+        h("td", {}, h("span", { class: "badge " + (g.status === "ok" ? "ok" : "bad") }, g.status)), h("td", {}, g.credits ?? 0),
+        h("td", { style: { maxWidth: "340px", fontSize: "12px" } }, g.result_url ? h("a", { href: g.result_url, target: "_blank", rel: "noopener" }, "ochish") : h("span", { style: { color: "var(--bad)" } }, (g.error ?? "").slice(0, 200)))))))));
+  }
+  b.append(h("label", { class: "row", style: { marginBottom: "12px" } }, h("input", { type: "checkbox", onchange: (e) => { errors = e.target.checked; load(); } }), "Faqat xatolar"), box);
+  load();
 }
 
-async function config(body) {
-  const s = await loadAppSettings();
-  const field = (key, label, hint, type = "text") => {
-    const isJson = typeof s[key] === "object";
-    const inp = isJson ? h("textarea", { class: "textarea mono", rows: "8", spellcheck: "false" }) : h("input", { class: "input", type });
-    inp.value = isJson ? JSON.stringify(s[key], null, 2) : (s[key] ?? "");
-    return h("div", { class: "card col" }, h("b", {}, label), h("span", { class: "muted", style: { fontSize: "14px" } }, hint), inp,
-      h("div", {}, h("button", { class: "btn primary", type: "button", onclick: async () => {
-        let v = inp.value;
-        if (isJson) { try { v = JSON.parse(v); } catch (e) { return toast("JSON xato: " + e.message, "bad"); } }
-        const { error } = await sb.from("app_settings").upsert({ key, value: v, updated_at: new Date().toISOString() });
-        toast(error ? error.message : "Saqlandi", error ? "bad" : "");
-        loadAppSettings();
-      } }, "Saqlash")));
+// ---------------------------------------------------------------- Sozlamalar / xavfsizlik
+async function config(b) {
+  const s = await adm("settings-get").catch(() => ({}));
+  const field = (key, label, hint) => {
+    const inp = h("input", { class: "input" }); inp.value = typeof s[key] === "string" ? s[key] : "";
+    return h("div", { class: "card col" }, h("b", {}, label), h("small", { class: "muted" }, hint), inp,
+      h("div", {}, h("button", { class: "btn primary sm", type: "button", onclick: safe(async () => { await adm("settings-set", { key, value: inp.value.trim() }); toast("Saqlandi"); }) }, "Saqlash")));
   };
-  body.append(
-    field("colab_url", "Google Colab video server URL", "Masalan: https://silver-cooks-hope.loca.lt — Colab har qayta ishga tushganda URL o‘zgaradi, shu yerga yangisini qo‘ying. Server POST /generate {prompt, image_url, duration} qabul qilib, video (mp4) yoki {url} qaytarishi kerak.", "url"),
-    field("cloudflare_worker_url", "Cloudflare FLUX Worker URL", "Siz yozgan Worker’ni deploy qilgandan keyingi manzil (…workers.dev). Worker’dagi API_KEY ni Supabase’da CF_WORKER_KEY secret sifatida saqlang.", "url"),
-    field("clone_url", "Ovoz klonlash serveri (Colab F5-TTS) URL", "colab/afeks_voice_server.ipynb ni ishga tushiring va chiqgan https://…trycloudflare.com manzilini shu yerga qo‘ying. Bo‘sh bo‘lsa — klon ovoz o‘rniga oddiy AI ovoz ishlaydi.", "url"),
-    field("google_client_id", "Google Client ID", "Ommaviy ID (…apps.googleusercontent.com). Client secret bu yerga kiritilmaydi va kerak emas."),
-    field("payment_info", "To‘lov rekvizitlari", "Foydalanuvchi to‘lov oynasida ko‘radi: karta raqami (Uzcard/Humo), egasi, Click/Payme havolasi."),
-    field("topup", "Kredit paketlari va oylik tariflar narxi", "id, title, credits, amount_uzs; tarif uchun qo‘shimcha plan va plan_days."),
-    field("plans", "Tarif tavsiflari", "Har tarifdagi modellar ro‘yxati va narx matni."),
-    field("announcement", "E’lon", "Barcha foydalanuvchilarga yuqorida ko‘rinadigan xabar. Bo‘sh — ko‘rinmaydi."),
-    field("limits", "Rate limit va oylik kreditlar (tarif bo‘yicha)", "per_minute — daqiqadagi so‘rov, per_day — kunlik, credits_month — oylik kredit (ma’lumot uchun)."),
-    field("costs", "Narxlar (kredit)", "Har bir amal necha kredit turadi. 0 — bepul."));
+  b.append(h("div", { class: "adm-grid" },
+    field("announcement", "E’lon (hammaga yuqorida)", "Bo‘sh — ko‘rinmaydi."),
+    field("clone_url", "Ovoz klonlash serveri", "Colab F5-TTS: https://…trycloudflare.com"),
+    field("colab_url", "Colab video server", "POST /generate"),
+    field("google_client_id", "Google Client ID", "…apps.googleusercontent.com (secret kerak emas)"),
+    field("mail_from", "Email jo‘natuvchi", "Brevo’da tasdiqlangan email"),
+    field("cloudflare_worker_url", "Cloudflare FLUX Worker", "https://….workers.dev")));
+}
+async function security(b) {
+  const old = h("input", { class: "input", type: "password", autocomplete: "current-password", placeholder: "Joriy parol" });
+  const nw = h("input", { class: "input", type: "password", autocomplete: "new-password", placeholder: "Yangi parol (16+ belgi)" });
+  const sess = h("div", {});
+  b.append(h("div", { class: "adm-grid" },
+    h("div", { class: "card col" }, h("b", {}, "Parolni almashtirish"), old, nw,
+      h("button", { class: "btn primary", type: "button", onclick: safe(async () => { await adm("change-password", { old: old.value, new: nw.value }); toast("Parol almashtirildi. Qaytadan kiring."); sessionStorage.removeItem(TK); loginView(); }) }, "Almashtirish")),
+    h("div", { class: "card col" }, h("b", {}, "Faol admin sessiyalari"), sess,
+      h("button", { class: "btn danger", type: "button", onclick: safe(async () => { if (!confirm("Barcha qurilmalardagi admin sessiyalari yopilsinmi?")) return; await adm("logout-all"); sessionStorage.removeItem(TK); loginView(); }) }, "Hammasidan chiqish"))));
+  const d = await adm("sessions").catch(() => []);
+  sess.replaceChildren(...d.map((x) => h("div", { class: "list-row" }, icon("shield"), h("div", { class: "grow" }, h("b", {}, x.ip ?? "?"), h("small", { class: "muted" }, `kirdi ${ago(x.created_at)} · oxirgi ${ago(x.last_seen)}`)))));
+}
+
+// ================================================================ boshlash
+export function bootAdmin(el) {
+  root = el;
+  applyTheme();
+  if (sessionStorage.getItem(TK)) app(); else loginView();
 }
