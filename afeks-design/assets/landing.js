@@ -1,11 +1,11 @@
 // Bosh sahifa va kirish
-import { h, $, icon, starLogo, state, sb, go, toast, CONFIG, configured } from "./core.js";
+import { h, $, icon, starLogo, logo, state, sb, go, toast, CONFIG, configured, authSettings } from "./core.js";
 import { CAPS, MODELS } from "./shell.js";
 
 function nav() {
   return h("header", { style: { borderBottom: "1px solid var(--line)" } },
     h("div", { class: "land-nav" },
-      h("a", { class: "logo", href: "#/" }, starLogo(), "AFEKS Design"),
+      logo("#/"),
       h("nav", { "aria-label": "Asosiy" },
         h("a", { href: "#imk" }, "Imkoniyatlar"), h("a", { href: "#modellar" }, "Modellar"), h("a", { href: "#narx" }, "Tariflar")),
       h("span", { class: "spacer" }),
@@ -28,6 +28,7 @@ export function landing() {
   app.append(
     nav(),
     h("section", { class: "hero" },
+      h("img", { src: new URL("./brand/mark-256.png", import.meta.url).href, alt: "", style: { width: "84px", height: "84px" } }),
       h("span", { class: "pill" }, icon("bolt"), "Yangi: AFEKS 3.5 Pro — ikki model birga fikrlaydi"),
       h("h1", {}, "Rasm, video, prezentatsiya va ilmiy ish — bitta chatda"),
       h("p", { class: "lead" }, "AFEKS Design o‘zbek tilini tushunadi. Yozing yoki gapiring: u rasm chizadi, video yasaydi, slaydlarni diktor ovozi bilan tayyorlaydi va mavzuni internetdan izlab, haqiqiy manbalar bilan referat yozadi."),
@@ -82,72 +83,82 @@ export function landing() {
         h("a", { href: "#/terms" }, "Foydalanish shartlari"), h("a", { href: "#/privacy" }, "Maxfiylik")))));
 }
 
-export function login(query = "") {
+export async function login(query = "") {
   const params = new URLSearchParams(query);
   let mode = params.get("signup") ? "signup" : "login";
   const app = $("#app");
   app.innerHTML = "";
-  const errBox = h("div", { class: "notice bad hidden", role: "alert" });
-  const showErr = (m) => { errBox.textContent = m; errBox.classList.remove("hidden"); };
   const redirectTo = location.origin + location.pathname;
+  const settings = await authSettings();
+  const googleOn = !!settings?.external?.google;
 
-  const box = h("div", { class: "box" });
+  const errBox = h("div", { class: "notice bad hidden", role: "alert" });
+  const okBox = h("div", { class: "notice hidden", role: "status" });
+  const showErr = (m) => { okBox.classList.add("hidden"); errBox.textContent = m; errBox.classList.remove("hidden"); };
+  const showOk = (m) => { errBox.classList.add("hidden"); okBox.textContent = m; okBox.classList.remove("hidden"); };
+  const card = h("div", { class: "card2" });
+
   const draw = () => {
-    box.innerHTML = "";
-    const name = h("input", { class: "input", id: "f-name", autocomplete: "name", placeholder: "Ism Familiya" });
-    const email = h("input", { class: "input", id: "f-email", type: "email", autocomplete: "email", placeholder: "siz@gmail.com", required: true });
-    const pass = h("input", { class: "input", id: "f-pass", type: "password", autocomplete: mode === "signup" ? "new-password" : "current-password", placeholder: "Kamida 8 ta belgi", minlength: "8" });
-    const submit = h("button", { class: "btn dark lg", type: "submit", style: { width: "100%" } }, mode === "signup" ? "Ro‘yxatdan o‘tish" : "Kirish");
-    const form = h("form", { class: "col", style: { gap: "12px" }, onsubmit: async (e) => {
-      e.preventDefault(); errBox.classList.add("hidden");
-      submit.disabled = true;
+    card.innerHTML = "";
+    errBox.classList.add("hidden"); okBox.classList.add("hidden");
+    const name = h("input", { class: "input", id: "f-name", autocomplete: "name", placeholder: "Ismingiz" });
+    const email = h("input", { class: "input", id: "f-email", type: "email", autocomplete: "email", placeholder: "Email manzilingiz", required: true });
+    const pass = h("input", { class: "input", id: "f-pass", type: "password", autocomplete: mode === "signup" ? "new-password" : "current-password", placeholder: mode === "signup" ? "Parol (kamida 8 belgi)" : "Parol", required: true, minlength: "8" });
+    const submit = h("button", { class: "btn primary lg", type: "submit", style: { width: "100%" } }, mode === "signup" ? "Akkaunt yaratish" : "Kirish");
+
+    const form = h("form", { class: "col", style: { gap: "10px" }, onsubmit: async (e) => {
+      e.preventDefault();
+      submit.disabled = true; submit.textContent = "Kuting…";
       try {
-        if (!pass.value) {
-          const { error } = await sb.auth.signInWithOtp({ email: email.value.trim(), options: { emailRedirectTo: redirectTo, data: { full_name: name.value } } });
-          if (error) throw error;
-          box.innerHTML = "";
-          box.append(h("h1", {}, "Pochtangizni tekshiring"), h("p", { class: "muted" }, email.value + " manziliga kirish havolasi yuborildi. Havolani bosing — shu sahifaga qaytasiz."), h("button", { class: "btn", type: "button", onclick: draw }, "Orqaga"));
-          return;
-        }
+        const em = email.value.trim().toLowerCase();
         if (mode === "signup") {
-          const { data, error } = await sb.auth.signUp({ email: email.value.trim(), password: pass.value, options: { emailRedirectTo: redirectTo, data: { full_name: name.value } } });
-          if (error) throw error;
-          if (!data.session) { toast("Tasdiqlash xati yuborildi. Pochtangizni oching."); return; }
-        } else {
-          const { error } = await sb.auth.signInWithPassword({ email: email.value.trim(), password: pass.value });
-          if (error) throw error;
+          const r = await fetch(`${CONFIG.SUPABASE_URL}/functions/v1/afeks-auth/signup`, {
+            method: "POST", headers: { "Content-Type": "application/json", apikey: CONFIG.SUPABASE_ANON_KEY, Authorization: `Bearer ${CONFIG.SUPABASE_ANON_KEY}` },
+            body: JSON.stringify({ email: em, password: pass.value, name: name.value.trim() }),
+          });
+          const d = await r.json().catch(() => ({}));
+          if (!r.ok) throw new Error(d.error || "Ro‘yxatdan o‘tib bo‘lmadi");
         }
+        const { error } = await sb.auth.signInWithPassword({ email: em, password: pass.value });
+        if (error) throw error;
         go("/app");
       } catch (err) {
         const m = err.message || String(err);
-        showErr(/Invalid login/i.test(m) ? "Email yoki parol noto‘g‘ri." : /registered/i.test(m) ? "Bu email allaqachon ro‘yxatdan o‘tgan — Kirish bo‘limidan kiring." : /rate limit/i.test(m) ? "Juda ko‘p urinish. Bir necha daqiqadan keyin urinib ko‘ring." : m);
-      } finally { submit.disabled = false; }
+        showErr(/Invalid login/i.test(m) ? "Email yoki parol noto‘g‘ri. Akkauntingiz yo‘q bo‘lsa — pastdan ro‘yxatdan o‘ting." : /Email not confirmed/i.test(m) ? "Email hali tasdiqlanmagan. Pochtangizdagi havolani bosing yoki Telegram orqali kiring." : m);
+      } finally { submit.disabled = false; submit.textContent = mode === "signup" ? "Akkaunt yaratish" : "Kirish"; }
     } },
-      mode === "signup" ? h("label", { class: "field" }, "Ismingiz", name) : null,
-      h("label", { class: "field" }, "Email", email),
-      h("label", { class: "field" }, h("span", { class: "row" }, "Parol", h("span", { class: "spacer" }), h("small", { class: "muted", style: { fontWeight: 400 } }, "bo‘sh qoldirsangiz — emailga havola keladi")), pass),
+      mode === "signup" ? h("label", { class: "sr", for: "f-name" }, "Ism") : null, mode === "signup" ? name : null,
+      h("label", { class: "sr", for: "f-email" }, "Email"), email,
+      h("label", { class: "sr", for: "f-pass" }, "Parol"), pass,
       submit);
 
+    const googleBtn = h("button", { class: "oauth", type: "button", disabled: !googleOn, title: googleOn ? "" : "Google orqali kirish hali sozlanmagan", onclick: async () => {
+      const { error } = await sb.auth.signInWithOAuth({ provider: "google", options: { redirectTo, queryParams: { prompt: "select_account" } } });
+      if (error) showErr(error.message);
+    } },
+      h("span", { html: '<svg width="20" height="20" viewBox="0 0 48 48" aria-hidden="true"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/><path fill="#FF3D00" d="m6.3 14.7 6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-8l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/></svg>' }),
+      googleOn ? "Google orqali davom etish" : "Google orqali (tez orada)");
     const tgBox = h("div", { id: "tg-widget" });
-    box.append(
-      h("div", { class: "seg", style: { alignSelf: "flex-start" } },
-        h("button", { type: "button", class: mode === "login" ? "on" : "", onclick: () => { mode = "login"; draw(); } }, "Kirish"),
-        h("button", { type: "button", class: mode === "signup" ? "on" : "", onclick: () => { mode = "signup"; draw(); } }, "Ro‘yxatdan o‘tish")),
+
+    card.append(
+      h("div", { style: { display: "flex", justifyContent: "center" } }, starLogo("welcome-mark")),
       h("h1", {}, mode === "signup" ? "AFEKS’ga xush kelibsiz" : "Qaytganingizdan xursandmiz"),
-      h("p", { class: "muted", style: { margin: 0 } }, mode === "signup" ? "Akkaunt oching va bepul kreditlarni oling." : "Davom etish uchun kiring."),
-      errBox,
-      h("button", { class: "oauth", type: "button", onclick: async () => {
-        const { error } = await sb.auth.signInWithOAuth({ provider: "google", options: { redirectTo, queryParams: { prompt: "select_account" } } });
-        if (error) showErr(/not enabled|Unsupported provider/i.test(error.message) ? "Google orqali kirish hali yoqilmagan (admin Supabase’da Google provider’ni yoqishi kerak). Hozircha email yoki Telegram’dan foydalaning." : error.message);
-      } },
-        h("span", { html: '<svg width="20" height="20" viewBox="0 0 48 48" aria-hidden="true"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/><path fill="#FF3D00" d="m6.3 14.7 6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-8l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/></svg>' }),
-        "Google orqali davom etish"),
-      tgBox,
+      h("p", { class: "sub" }, mode === "signup" ? "Akkaunt oching — 30 bepul kredit sovg‘a." : "Davom etish uchun akkauntingizga kiring."),
+      errBox, okBox,
+      googleBtn, tgBox,
       h("div", { class: "or" }, "yoki email bilan"),
       form,
-      h("p", { class: "muted", style: { fontSize: "13px", margin: 0 } }, "Davom etish orqali ", h("a", { href: "#/terms" }, "Foydalanish shartlari"), " va ", h("a", { href: "#/privacy" }, "Maxfiylik siyosati"), "ga rozilik bildirasiz."));
+      h("div", { class: "row", style: { justifyContent: "space-between", fontSize: "14px" } },
+        h("button", { type: "button", class: "btn ghost sm", onclick: () => { mode = mode === "signup" ? "login" : "signup"; draw(); } },
+          mode === "signup" ? "Akkauntingiz bormi? Kirish" : "Akkauntingiz yo‘qmi? Ro‘yxatdan o‘ting"),
+        mode === "login" ? h("button", { type: "button", class: "btn ghost sm", onclick: async () => {
+          const em = email.value.trim();
+          if (!em) { showErr("Avval email manzilingizni yozing."); email.focus(); return; }
+          const { error } = await sb.auth.resetPasswordForEmail(em, { redirectTo });
+          if (error) showErr(error.message); else showOk("Parolni tiklash havolasi " + em + " manziliga yuborildi.");
+        } }, "Parolni unutdingizmi?") : null),
+      h("div", { class: "auth-feats" }, ["Chat", "Rasm", "Video", "Prezentatsiya", "Assignment", "Ovozli suhbat"].map((t) => h("span", {}, t))));
 
-    // Telegram Login Widget
     window.onTelegramAuth = async (user) => {
       try {
         const r = await fetch(`${CONFIG.SUPABASE_URL}/functions/v1/afeks/telegram-auth`, {
@@ -161,36 +172,32 @@ export function login(query = "") {
       } catch (e) { showErr("Telegram orqali kirib bo‘lmadi: " + e.message); }
     };
     if (CONFIG.TELEGRAM_BOT) {
-      const s = document.createElement("script");
-      s.async = true;
-      s.src = "https://telegram.org/js/telegram-widget.js?22";
-      s.setAttribute("data-telegram-login", CONFIG.TELEGRAM_BOT);
-      s.setAttribute("data-size", "large");
-      s.setAttribute("data-radius", "999");
-      s.setAttribute("data-onauth", "onTelegramAuth(user)");
-      s.setAttribute("data-request-access", "write");
-      tgBox.append(s);
+      const sc = document.createElement("script");
+      sc.async = true;
+      sc.src = "https://telegram.org/js/telegram-widget.js?22";
+      sc.setAttribute("data-telegram-login", CONFIG.TELEGRAM_BOT);
+      sc.setAttribute("data-size", "large");
+      sc.setAttribute("data-radius", "14");
+      sc.setAttribute("data-onauth", "onTelegramAuth(user)");
+      sc.setAttribute("data-request-access", "write");
+      tgBox.append(sc);
     }
+    email.focus();
   };
   draw();
 
-  app.append(h("div", { class: "auth" },
-    h("main", {}, h("a", { class: "logo", href: "#/" }, starLogo(), "AFEKS Design"), box),
-    h("aside", { "aria-label": "Imkoniyatlar" },
-      h("span", { style: { color: "#A9B4FF", fontWeight: 600, fontSize: "14px" } }, "Bitta akkaunt — barcha studiyalar"),
-      h("h2", { style: { fontSize: "38px", lineHeight: 1.1, maxWidth: "520px" } }, "Yozing yoki gapiring. AFEKS qolganini qiladi."),
-      ...[["image", "#2F54EB", "Rasm yasash", "4 ta model zanjiri: FLUX, Gemini Image va boshqalar"],
-        ["slides", "#7C3AED", "Prezentatsiya + Motion video", "Slaydlar, rasmlar, diktor ovozi — bir bosishda"],
-        ["book", "#0E7490", "Assignment", "Internetdan izlanish va haqiqiy manbalar"],
-        ["wave", "#B45309", "Ovozli suhbat", "Gapiring — ovoz bilan javob oling"]].map(([ic, c, t, d]) =>
-        h("div", { class: "feat" }, h("div", { class: "ic", style: { background: c } }, icon(ic)), h("div", { class: "col", style: { gap: "2px" } }, h("b", {}, t), h("span", {}, d)))))));
+  app.append(h("div", { class: "auth2" },
+    h("div", { class: "row", style: { width: "100%", maxWidth: "1100px" } }, logo("#/"), h("span", { class: "spacer" }),
+      h("a", { class: "btn ghost sm", href: "#/" }, "Bosh sahifa")),
+    card,
+    h("footer", {}, "Davom etish orqali ", h("a", { href: "#/terms" }, "Foydalanish shartlari"), " va ", h("a", { href: "#/privacy" }, "Maxfiylik siyosati"), "ga rozilik bildirasiz.")));
 }
 
 export function setupNeeded() {
   const app = $("#app");
   app.innerHTML = "";
   app.append(h("div", { class: "sec", style: { maxWidth: "720px" } },
-    h("a", { class: "logo", href: "#/" }, starLogo(), "AFEKS Design"),
+    logo("#/"),
     h("h1", { style: { margin: "32px 0 12px" } }, "Sayt sozlanmoqda"),
     h("p", { class: "muted" }, "Server (Supabase) hali ulanmagan. Admin assets/config.js faylida SUPABASE_URL va SUPABASE_ANON_KEY ni to‘ldirishi kerak. README.md da qadam-baqadam yozilgan.")));
 }

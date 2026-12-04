@@ -8,10 +8,11 @@ let messages = [];         // {role, content, attachments, model}
 
 function modelButton() {
   const cur = MODELS.find((m) => m.id === state.settings.model) ?? MODELS[0];
-  const btn = h("button", { class: "btn", type: "button", "aria-haspopup": "menu", onclick: (e) => {
+  const btn = h("button", { class: "model-btn", type: "button", "aria-haspopup": "menu", onclick: (e) => {
     document.querySelectorAll(".menu").forEach((m) => m.remove());
     const r = e.currentTarget.getBoundingClientRect();
-    const menu = h("div", { class: "menu", role: "menu", style: { top: r.bottom + 6 + "px", right: Math.max(8, window.innerWidth - r.right) + "px" } },
+    const up = r.top > window.innerHeight / 2;
+    const menu = h("div", { class: "menu", role: "menu", style: up ? { bottom: window.innerHeight - r.top + 6 + "px", right: Math.max(8, window.innerWidth - r.right) + "px" } : { top: r.bottom + 6 + "px", right: Math.max(8, window.innerWidth - r.right) + "px" } },
       MODELS.map((m) => h("button", { type: "button", role: "menuitem", onclick: async () => { await saveSettings({ model: m.id }); menu.remove(); btn.replaceWith(modelButton()); } },
         h("span", { class: "model-pick" }, h("b", {}, m.name), h("small", {}, m.d)), state.settings.model === m.id ? icon("check") : null)));
     document.body.append(menu);
@@ -85,7 +86,7 @@ export async function chatView(id = null, query = "") {
   chatId = id;
   messages = [];
   ctrl?.abort();
-  const view = shell(id ? "c:" + id : "chat", id ? (state.chats.find((c) => c.id === id)?.title ?? "Chat") : "AFEKS", [modelButton()]);
+  const view = shell(id ? "c:" + id : "chat", id ? (state.chats.find((c) => c.id === id)?.title ?? "Chat") : "", []);
   const list = h("div", { class: "msgs", "aria-live": "polite" });
   const wrap = h("div", { class: "wrap" });
   view.append(wrap);
@@ -134,15 +135,12 @@ export async function chatView(id = null, query = "") {
   const composer = h("div", { class: "composer-wrap" },
     h("div", { class: "composer" }, fileRow, ta,
       h("div", { class: "tools" },
-        h("button", { class: "icon-btn", type: "button", "aria-label": "Fayl biriktirish", title: "Matnli fayl biriktirish", onclick: () => fileInput.click() }, icon("clip")),
-        h("a", { class: "chip", href: "#/image" }, icon("image"), "Rasm"),
-        h("a", { class: "chip", href: "#/video" }, icon("video"), "Video"),
-        h("a", { class: "chip", href: "#/slides" }, icon("slides"), "Prezentatsiya"),
-        h("a", { class: "chip", href: "#/assignments" }, icon("book"), "Assignment"),
-        h("span", { class: "spacer" }), voiceBtn, micBtn, sendBtn)),
+        h("button", { class: "icon-btn", type: "button", "aria-label": "Fayl biriktirish", title: "Matnli fayl biriktirish", onclick: () => fileInput.click() }, icon("plus")),
+        h("span", { class: "spacer" }), modelButton(), voiceBtn, micBtn, sendBtn)),
     fileInput,
     h("p", { class: "foot-note" }, "AFEKS xato qilishi mumkin. Muhim ma’lumotni tekshiring."));
-  view.parentElement.append(composer);
+  const mainEl = view.parentElement;
+  const dock = () => { if (composer.parentElement !== mainEl) { composer.classList.remove("hero-composer"); mainEl.append(composer); } };
 
   // ---------- tarix yoki xush kelibsiz
   if (id) {
@@ -153,15 +151,20 @@ export async function chatView(id = null, query = "") {
     for (const m of messages) list.append(m.role === "user" ? userBubble(m.content) : aiBubble(m.content, { attachments: m.attachments, model: m.model }));
     setTimeout(scroll, 30);
   } else {
+    const hr = new Date().getHours();
+    const greet = hr < 5 ? "Xayrli tun" : hr < 12 ? "Xayrli tong" : hr < 18 ? "Xayrli kun" : "Xayrli kech";
+    composer.classList.add("hero-composer");
     wrap.append(h("div", { class: "welcome" },
-      h("h1", {}, "Salom, " + displayName()),
-      h("h2", {}, "Bugun nima qilamiz?"),
-      h("div", { class: "suggest" }, CAPS.map((c) => h("button", { type: "button", onclick: () => {
+      h("h1", {}, starLogo("mark welcome-mark"), `${greet}, ${displayName()}`),
+      h("h2", {}, "Yozing, gapiring yoki studiyani tanlang — AFEKS qolganini qiladi."),
+      composer,
+      h("div", { class: "quick" }, CAPS.map((c) => h("button", { type: "button", title: c.d, onclick: () => {
         if (c.id === "voice") return voiceMode(sendFromVoice);
         if (c.prompt || c.route === "/app") { ta.value = c.prompt; autoGrow(); ta.focus(); return; }
         go(c.route);
-      } }, h("b", {}, c.t), h("span", {}, c.d), h("span", { class: "ic" }, icon(c.icon)))))), list);
+      } }, icon(c.icon), c.t)))), list);
   }
+  if (id) mainEl.append(composer);
   ta.focus();
   if (new URLSearchParams(query).get("voice")) setTimeout(() => voiceMode(sendFromVoice), 300);
 
@@ -176,7 +179,7 @@ export async function chatView(id = null, query = "") {
     if (!raw || ctrl) return null;
     ta.value = ""; autoGrow();
     const welcome = wrap.querySelector(".welcome");
-    if (welcome) welcome.remove();
+    if (welcome) { dock(); welcome.remove(); }
 
     for (const it of INTENT) {
       if (!it.re.test(raw)) continue;

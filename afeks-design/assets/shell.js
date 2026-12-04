@@ -1,5 +1,5 @@
 // Ilova qobig'i: yon panel, yuqori panel, chat tarixi
-import { h, $, icon, starLogo, state, sb, go, isAdmin, displayName, toast, saveSettings } from "./core.js";
+import { h, $, icon, starLogo, logo, state, sb, go, isAdmin, displayName, toast, saveSettings } from "./core.js";
 
 export const CAPS = [
   { id: "chat", icon: "chat", t: "Aqlli chat", d: "Savol-javob, maslahat, matn yozish, tahlil — o‘zbek, rus, ingliz tillarida.", route: "/app", prompt: "" },
@@ -47,7 +47,7 @@ function sidebar(active) {
 
   return h("aside", { class: "side" + (state.sidebarOpen ? "" : " closed"), id: "side", "aria-label": "Yon panel" },
     h("div", { class: "row" },
-      h("a", { class: "logo", href: "#/app" }, starLogo(), "AFEKS Design"),
+      logo("#/app", ""),
       h("span", { class: "spacer" }),
       h("button", { class: "icon-btn", type: "button", "aria-label": "Panelni yopish", style: { background: "transparent" }, onclick: toggleSide }, icon("menu"))),
     h("button", { class: "new-chat", type: "button", onclick: () => go("/app") }, icon("plus"), "Yangi chat"),

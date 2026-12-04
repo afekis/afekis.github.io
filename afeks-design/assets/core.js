@@ -81,10 +81,24 @@ export function icon(name, cls = "i") {
   s.innerHTML = ICONS[name] ?? "";
   return s;
 }
+const BASE = new URL("./", import.meta.url).href; // .../assets/
 export function starLogo(cls = "star") {
-  const s = icon("star", cls);
-  s.style.color = "var(--accent)";
-  return s;
+  return h("img", { class: "mark " + cls, src: BASE + "brand/mark-256.png", alt: "", "aria-hidden": "true" });
+}
+export function logo(href = "#/", tag = "Design") {
+  return h("a", { class: "logo", href, "aria-label": "AFEKS Design" },
+    h("img", { class: "only-dark", src: BASE + "brand/logo-on-dark.png", alt: "afeks" }),
+    h("img", { class: "only-light", src: BASE + "brand/logo-on-light.png", alt: "afeks" }),
+    tag ? h("span", { class: "tag" }, tag) : null);
+}
+let _authSettings = null;
+export async function authSettings() {
+  if (_authSettings) return _authSettings;
+  try {
+    const r = await fetch(`${CONFIG.SUPABASE_URL}/auth/v1/settings`, { headers: { apikey: CONFIG.SUPABASE_ANON_KEY } });
+    _authSettings = await r.json();
+  } catch { _authSettings = {}; }
+  return _authSettings;
 }
 
 export function toast(msg, kind = "") {
@@ -194,7 +208,7 @@ export async function loadProfile() {
     ({ data } = await sb.from("profiles").select("*").eq("id", state.user.id).maybeSingle());
   }
   state.profile = data;
-  state.settings = { theme: "system", model: "afeks-2.5", temperature: 0.7, instructions: "", language: "auto", autoSpeak: false, aiVoice: true, voiceRate: 1, sendOnEnter: true, ...(data?.settings ?? {}) };
+  state.settings = { theme: "dark", model: "afeks-2.5", temperature: 0.7, instructions: "", language: "auto", autoSpeak: false, aiVoice: true, voiceRate: 1, sendOnEnter: true, ...(data?.settings ?? {}) };
   applyTheme();
   return data;
 }
@@ -204,7 +218,7 @@ export async function saveSettings(patch) {
   if (state.user) await sb.from("profiles").update({ settings: state.settings }).eq("id", state.user.id);
 }
 export function applyTheme() {
-  const t = state.settings.theme ?? localStorage.getItem("afeks-theme") ?? "system";
+  const t = state.settings.theme ?? localStorage.getItem("afeks-theme") ?? "dark";
   const dark = t === "dark" || (t === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
   document.documentElement.dataset.theme = dark ? "dark" : "light";
   localStorage.setItem("afeks-theme", t);

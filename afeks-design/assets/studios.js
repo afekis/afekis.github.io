@@ -135,7 +135,7 @@ function slideEl(deck, s, i) {
 }
 
 const STYLE_THEMES = {
-  "3D minimal, soft light, clean": { bg: "#0F1324", fg: "#FFFFFF", accent: "#7C93FF" },
+  "3D minimal, soft light, clean": { bg: "#0B0F0D", fg: "#FFFFFF", accent: "#2BD563" },
   "corporate, clean, blue tones": { bg: "#FFFFFF", fg: "#111318", accent: "#2F54EB" },
   "scientific diagram style, white background": { bg: "#F7F8FA", fg: "#111318", accent: "#0E7490" },
   "vibrant, colorful, bold": { bg: "#1E0B3A", fg: "#FFFFFF", accent: "#F59E0B" },
@@ -376,7 +376,7 @@ async function motionVideo(deck) {
       const a1 = ease(t / 0.7);
       ctx.globalAlpha = a1; ctx.fillStyle = accent; ctx.font = "600 22px Inter, sans-serif";
       ctx.fillText(i === 0 ? (deck.subtitle ?? "") : String(i).padStart(2, "0"), tx - 30 * (1 - a1), 150);
-      ctx.fillStyle = fg; ctx.font = "700 50px 'Space Grotesk', Inter, sans-serif";
+      ctx.fillStyle = fg; ctx.font = "700 50px Lexend, Inter, sans-serif";
       let y = 220;
       for (const line of wrapText(ctx, s.title ?? "", maxW).slice(0, 3)) { ctx.fillText(line, tx - 40 * (1 - a1), y); y += 60; }
       ctx.font = "400 26px Inter, sans-serif";
