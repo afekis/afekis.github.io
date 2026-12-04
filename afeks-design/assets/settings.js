@@ -81,7 +81,7 @@ export async function settingsView(tab = "general") {
         h("form", { class: "row", onsubmit: async (e) => {
           e.preventDefault();
           if (!code.value.trim()) return;
-          const { data, error } = await sb.rpc("redeem_promo", { p_code: code.value.trim() });
+          const { data, error } = await sb.rpc("afeks_redeem_promo", { p_code: code.value.trim() });
           if (error || !data?.ok) { msg.replaceChildren(h("div", { class: "notice bad" }, error?.message ?? data.error)); return; }
           msg.replaceChildren(h("div", { class: "notice" }, `Qabul qilindi! +${data.credits} kredit${data.plan ? `, ${data.plan.toUpperCase()} tarif ${data.plan_days} kunga` : ""}.`));
           code.value = "";

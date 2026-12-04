@@ -24,7 +24,7 @@ create table if not exists public.profiles (
 create table if not exists public.admin_emails (email text primary key);
 insert into public.admin_emails(email) values ('amirhonjumanyozv@gmail.com') on conflict do nothing;
 
-create or replace function public.handle_new_user() returns trigger
+create or replace function public.afeks_handle_new_user() returns trigger
 language plpgsql security definer set search_path = public as $$
 begin
   insert into public.profiles (id, email, full_name, avatar_url, telegram_id, role)
@@ -39,28 +39,28 @@ begin
   return new;
 end $$;
 
-drop trigger if exists on_auth_user_created on auth.users;
-create trigger on_auth_user_created after insert on auth.users
-for each row execute function public.handle_new_user();
+drop trigger if exists afeks_on_auth_user_created on auth.users;
+create trigger afeks_on_auth_user_created after insert on auth.users
+for each row execute function public.afeks_handle_new_user();
 
-create or replace function public.is_admin() returns boolean
+create or replace function public.afeks_is_admin() returns boolean
 language sql stable security definer set search_path = public as $$
   select exists (select 1 from public.profiles where id = auth.uid() and role = 'admin');
 $$;
 
 -- Foydalanuvchi o'z rolini, kreditini, tarifini o'zgartira olmasin
-create or replace function public.protect_profile_fields() returns trigger
+create or replace function public.afeks_protect_profile_fields() returns trigger
 language plpgsql security definer set search_path = public as $$
 begin
-  if auth.uid() is not null and not public.is_admin() then
+  if auth.uid() is not null and not public.afeks_is_admin() then
     new.role := old.role; new.plan := old.plan; new.plan_expires_at := old.plan_expires_at;
     new.credits := old.credits; new.banned := old.banned; new.telegram_id := old.telegram_id; new.email := old.email;
   end if;
   return new;
 end $$;
-drop trigger if exists protect_profile on public.profiles;
-create trigger protect_profile before update on public.profiles
-for each row execute function public.protect_profile_fields();
+drop trigger if exists afeks_protect_profile on public.profiles;
+create trigger afeks_protect_profile before update on public.profiles
+for each row execute function public.afeks_protect_profile_fields();
 
 -- ===================== CHAT =====================
 create table if not exists public.chats (
@@ -145,7 +145,7 @@ create table if not exists public.promo_redemptions (
   unique (code_id, user_id)
 );
 
-create or replace function public.redeem_promo(p_code text) returns json
+create or replace function public.afeks_redeem_promo(p_code text) returns json
 language plpgsql security definer set search_path = public as $$
 declare c public.promo_codes; uid uuid := auth.uid(); new_exp timestamptz;
 begin
@@ -242,9 +242,9 @@ create table if not exists public.requests (
 );
 create index if not exists requests_user_idx on public.requests(user_id, created_at desc);
 alter table public.requests enable row level security;
-create policy "so'rovlar: egasi yoki admin o'qiydi" on public.requests for select using (user_id = auth.uid() or public.is_admin());
+create policy "so'rovlar: egasi yoki admin o'qiydi" on public.requests for select using (user_id = auth.uid() or public.afeks_is_admin());
 -- Faqat edge function (service_role) chaqiradi.
-create or replace function public.spend(p_user uuid, p_kind text, p_cost integer) returns json
+create or replace function public.afeks_spend(p_user uuid, p_kind text, p_cost integer) returns json
 language plpgsql security definer set search_path = public as $$
 declare pr public.profiles; lim jsonb; per_min int; per_day int; n_min int; n_day int;
 begin
@@ -270,20 +270,20 @@ begin
   return json_build_object('ok',true,'plan',pr.plan,'credits',pr.credits - greatest(p_cost,0));
 end $$;
 
-create or replace function public.refund(p_user uuid, p_cost integer) returns void
+create or replace function public.afeks_refund(p_user uuid, p_cost integer) returns void
 language sql security definer set search_path = public as $$
   update public.profiles set credits = credits + greatest(p_cost,0) where id = p_user;
 $$;
 
-revoke all on function public.spend(uuid,text,integer) from public, anon, authenticated;
-revoke all on function public.refund(uuid,integer) from public, anon, authenticated;
-grant execute on function public.redeem_promo(text) to authenticated;
+revoke all on function public.afeks_spend(uuid,text,integer) from public, anon, authenticated;
+revoke all on function public.afeks_refund(uuid,integer) from public, anon, authenticated;
+grant execute on function public.afeks_redeem_promo(text) to authenticated;
 
 -- Admin statistikasi
-create or replace function public.admin_stats() returns json
+create or replace function public.afeks_admin_stats() returns json
 language plpgsql security definer set search_path = public as $$
 begin
-  if not public.is_admin() then raise exception 'not admin'; end if;
+  if not public.afeks_is_admin() then raise exception 'not admin'; end if;
   return json_build_object(
     'users', (select count(*) from public.profiles),
     'users_today', (select count(*) from public.profiles where created_at > now() - interval '1 day'),
@@ -295,7 +295,7 @@ begin
     'by_provider', (select coalesce(json_agg(t), '[]'::json) from (select provider, count(*) filter (where status='ok') ok, count(*) filter (where status='error') err from public.generations where created_at > now() - interval '1 day' and provider is not null group by provider) t)
   );
 end $$;
-grant execute on function public.admin_stats() to authenticated;
+grant execute on function public.afeks_admin_stats() to authenticated;
 
 -- ===================== RLS =====================
 alter table public.profiles enable row level security;
@@ -309,27 +309,27 @@ alter table public.app_settings enable row level security;
 alter table public.issues enable row level security;
 alter table public.admin_emails enable row level security;
 
-create policy "profil: o'zi yoki admin o'qiydi" on public.profiles for select using (id = auth.uid() or public.is_admin());
-create policy "profil: o'zi yoki admin yangilaydi" on public.profiles for update using (id = auth.uid() or public.is_admin());
+create policy "profil: o'zi yoki admin o'qiydi" on public.profiles for select using (id = auth.uid() or public.afeks_is_admin());
+create policy "profil: o'zi yoki admin yangilaydi" on public.profiles for update using (id = auth.uid() or public.afeks_is_admin());
 
 create policy "chat: egasi" on public.chats for all using (user_id = auth.uid()) with check (user_id = auth.uid());
 create policy "xabar: egasi" on public.messages for all using (user_id = auth.uid()) with check (user_id = auth.uid());
 
-create policy "generatsiya: egasi yoki admin o'qiydi" on public.generations for select using (user_id = auth.uid() or public.is_admin());
+create policy "generatsiya: egasi yoki admin o'qiydi" on public.generations for select using (user_id = auth.uid() or public.afeks_is_admin());
 
 create policy "assignment: egasi" on public.assignments for all using (user_id = auth.uid()) with check (user_id = auth.uid());
-create policy "assignment: admin o'qiydi" on public.assignments for select using (public.is_admin());
+create policy "assignment: admin o'qiydi" on public.assignments for select using (public.afeks_is_admin());
 
-create policy "promo: admin" on public.promo_codes for all using (public.is_admin()) with check (public.is_admin());
-create policy "promo ishlatish: o'zi yoki admin" on public.promo_redemptions for select using (user_id = auth.uid() or public.is_admin());
+create policy "promo: admin" on public.promo_codes for all using (public.afeks_is_admin()) with check (public.afeks_is_admin());
+create policy "promo ishlatish: o'zi yoki admin" on public.promo_redemptions for select using (user_id = auth.uid() or public.afeks_is_admin());
 
 create policy "sozlamalar: hamma o'qiydi" on public.app_settings for select using (true);
-create policy "sozlamalar: admin yozadi" on public.app_settings for all using (public.is_admin()) with check (public.is_admin());
+create policy "sozlamalar: admin yozadi" on public.app_settings for all using (public.afeks_is_admin()) with check (public.afeks_is_admin());
 
-create policy "muammo: admin" on public.issues for all using (public.is_admin()) with check (public.is_admin());
+create policy "muammo: admin" on public.issues for all using (public.afeks_is_admin()) with check (public.afeks_is_admin());
 create policy "muammo: foydalanuvchi shikoyat yozadi" on public.issues for insert with check (level = 'user' and user_id = auth.uid());
 
-create policy "admin emaillar: admin" on public.admin_emails for all using (public.is_admin()) with check (public.is_admin());
+create policy "admin emaillar: admin" on public.admin_emails for all using (public.afeks_is_admin()) with check (public.afeks_is_admin());
 
 -- ===================== STORAGE =====================
 insert into storage.buckets (id, name, public) values ('media', 'media', true) on conflict (id) do nothing;
@@ -347,3 +347,9 @@ create table if not exists public.decks (
 );
 alter table public.decks enable row level security;
 create policy "deck: egasi" on public.decks for all using (user_id = auth.uid()) with check (user_id = auth.uid());
+
+-- Mavjud foydalanuvchilar uchun profil
+insert into public.profiles (id, email, full_name)
+select u.id, u.email, coalesce(u.raw_user_meta_data->>'full_name', split_part(u.email,'@',1)) from auth.users u
+on conflict (id) do nothing;
+update public.profiles set role = 'admin' where lower(email) in (select lower(email) from public.admin_emails);

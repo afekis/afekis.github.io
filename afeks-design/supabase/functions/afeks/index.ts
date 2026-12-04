@@ -70,12 +70,12 @@ async function getUser(req: Request) {
 }
 
 async function spend(uid: string, kind: string, c: number) {
-  const { data, error } = await db.rpc("spend", { p_user: uid, p_kind: kind, p_cost: c });
+  const { data, error } = await db.rpc("afeks_spend", { p_user: uid, p_kind: kind, p_cost: c });
   if (error) return { ok: false, error: error.message };
   return data as { ok: boolean; error?: string; code?: string; plan?: string; credits?: number };
 }
 async function refund(uid: string, c: number) {
-  if (c > 0) await db.rpc("refund", { p_user: uid, p_cost: c });
+  if (c > 0) await db.rpc("afeks_refund", { p_user: uid, p_cost: c });
 }
 
 async function logGen(g: {

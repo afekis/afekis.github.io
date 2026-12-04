@@ -16,7 +16,7 @@ export async function adminView(tab = "overview") {
 }
 
 async function overview(body) {
-  const { data: s, error } = await sb.rpc("admin_stats");
+  const { data: s, error } = await sb.rpc("afeks_admin_stats");
   if (error) return body.append(h("div", { class: "notice bad" }, error.message));
   body.append(
     h("div", { class: "kpis" },
