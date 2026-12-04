@@ -39,7 +39,6 @@ begin
   return new;
 end $$;
 
-drop trigger if exists afeks_on_auth_user_created on auth.users;
 create trigger afeks_on_auth_user_created after insert on auth.users
 for each row execute function public.afeks_handle_new_user();
 
@@ -58,7 +57,6 @@ begin
   end if;
   return new;
 end $$;
-drop trigger if exists afeks_protect_profile on public.profiles;
 create trigger afeks_protect_profile before update on public.profiles
 for each row execute function public.afeks_protect_profile_fields();
 
@@ -215,7 +213,7 @@ insert into public.app_settings(key, value) values
   ],
   "stt": [{"provider":"groq","model":"whisper-large-v3"}]
 }'),
-('colab_url', '""'),
+('colab_url', '"https://silver-cooks-hope.loca.lt"'),
 ('cloudflare_worker_url', '""'),
 ('announcement', '""')
 on conflict (key) do nothing;
