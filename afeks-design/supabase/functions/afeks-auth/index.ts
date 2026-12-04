@@ -125,12 +125,16 @@ async function phoneStart(req: Request) {
 
 async function phoneVerify(req: Request) {
   const { nonce, code } = await req.json();
-  const { data: row } = await db.from("login_codes").select("target").eq("nonce", String(nonce ?? "")).maybeSingle();
+  const { data: row } = await db.from("login_codes").select("target,chat_id").eq("nonce", String(nonce ?? "")).eq("kind", "phone").maybeSingle();
   if (!row) return json({ error: "Sessiya topilmadi. Qaytadan boshlang." }, 404);
   const v = await verifyCode("phone", { nonce: String(nonce) }, code, row.target);
   if (!v.ok) return json({ error: v.error }, 401);
   const out = await sessionFor(`p${row.target}@phone.afeks.uz`, { full_name: "+" + row.target, phone: "+" + row.target });
-  if (out.user_id) await db.from("profiles").update({ phone: "+" + row.target }).eq("id", out.user_id);
+  if (out.user_id) {
+    await db.from("profiles").update({ phone: "+" + row.target }).eq("id", out.user_id);
+    // Telegram chat — admin takliflarini Telegram orqali yuborish uchun (boshqa akkauntda bo'lsa o'tkazib yuboriladi)
+    if (row.chat_id) await db.from("profiles").update({ telegram_id: row.chat_id }).eq("id", out.user_id).is("telegram_id", null);
+  }
   return json({ token_hash: out.token_hash });
 }
 
@@ -144,6 +148,21 @@ async function tgWebhook(req: Request) {
   const text: string = m.text ?? "";
   if (text.startsWith("/start")) {
     const nonce = text.split(" ")[1]?.trim();
+    if (nonce?.startsWith("adm_")) {
+      // Admin panel: Telegram akkauntni birinchi marta bog'lash
+      const n = nonce.slice(4);
+      const { data: row } = await db.from("login_codes").select("id,expires_at,used,chat_id").eq("nonce", n).eq("kind", "admin").maybeSingle();
+      const { data: linked } = await db.from("afeks_private").select("value").eq("key", "admin_tg_chat").maybeSingle();
+      if (!row || row.used || new Date(row.expires_at) < new Date() || (linked && String(linked.value) !== String(chat))) {
+        await tg("sendMessage", { chat_id: chat, text: "Bu havola yaroqsiz." });
+        return json({ ok: true });
+      }
+      if (!linked) await db.from("afeks_private").upsert({ key: "admin_tg_chat", value: String(chat) });
+      const code = code6();
+      await db.from("login_codes").update({ chat_id: chat, code_hash: await sha256(code + n), expires_at: new Date(Date.now() + 5 * 60_000).toISOString() }).eq("id", row.id);
+      await tg("sendMessage", { chat_id: chat, parse_mode: "HTML", text: `🛡 Telegram admin panelga bog'landi.\n\n<b>Kirish kodi:</b> <code>${code}</code>\n5 daqiqa amal qiladi.` });
+      return json({ ok: true });
+    }
     if (nonce) {
       const { data: row } = await db.from("login_codes").select("id,expires_at,used").eq("nonce", nonce).maybeSingle();
       if (!row || row.used || new Date(row.expires_at) < new Date()) {

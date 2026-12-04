@@ -18,7 +18,7 @@ export const env = (k: string) => (Deno.env.get(k) || VAULT[k] || "").trim();
 
 export const CORS = {
   "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, x-selftest",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, x-selftest, x-admin-token",
   "Access-Control-Allow-Methods": "POST, GET, OPTIONS",
 };
 export const json = (data: unknown, status = 200) =>
@@ -40,6 +40,8 @@ export const LAST_RESORT: Step = { provider: "pollinations", model: "openai" };
 
 export function hasKey(provider: string) {
   if (["colab", "cloudflare", "web"].includes(provider)) return true;
+  if (provider === "hf-video") return !!env("HF_TOKEN");
+  if (provider === "openrouter-video") return !!env("OPENROUTER_API_KEY");
   const p = OPENAI_COMPAT[provider];
   if (p) return !!env(p.key);
   if (provider === "huggingface") return !!env("HF_TOKEN");
@@ -54,6 +56,10 @@ export async function settings(): Promise<Record<string, any>> {
   for (const r of data ?? []) out[r.key] = r.value;
   settingsCache.at = Date.now();
   settingsCache.data = out;
+  // Admin paneldan qo'shilgan yangi OpenAI-mos provayderlar: {"nomi":{"base":"https://.../v1","key":"KALIT_NOMI"}}
+  for (const [name, p] of Object.entries((out.providers ?? {}) as Record<string, any>)) {
+    if (p?.base && p?.key && !["groq", "gemini"].includes(name)) OPENAI_COMPAT[name] = { base: String(p.base).replace(/\/$/, ""), key: String(p.key) };
+  }
   return out;
 }
 export async function chain(name: string): Promise<Step[]> {
@@ -136,3 +142,5 @@ export async function sha256(s: string) {
   const d = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s)));
   return [...d].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
+
+export function clearSettingsCache() { settingsCache.at = 0; vaultAt = 0; }
