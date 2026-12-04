@@ -2,7 +2,7 @@
 import { h, icon, state, sb, toast, api, fmtDate, ago, isAdmin, go, modal, loadAppSettings } from "./core.js";
 import { shell } from "./shell.js";
 
-const TABS = [["overview", "Umumiy holat"], ["issues", "Muammolar"], ["users", "Foydalanuvchilar"], ["promo", "Promo-kodlar"], ["gens", "Generatsiyalar"], ["models", "Modellar va API"], ["config", "Sozlamalar"]];
+const TABS = [["overview", "Umumiy holat"], ["issues", "Muammolar"], ["users", "Foydalanuvchilar"], ["payments", "To‘lovlar"], ["promo", "Promo-kodlar"], ["gens", "Generatsiyalar"], ["models", "Modellar va API"], ["config", "Sozlamalar"]];
 
 export async function adminView(tab = "overview") {
   if (!isAdmin()) { toast("Bu bo‘lim faqat admin uchun", "bad"); go("/app"); return; }
@@ -12,7 +12,7 @@ export async function adminView(tab = "overview") {
     h("div", { class: "studio-head" }, h("h1", {}, "Admin panel")),
     h("div", { class: "tabs", role: "tablist" }, TABS.map(([id, l]) => h("button", { type: "button", role: "tab", class: id === tab ? "on" : "", onclick: () => go("/admin/" + id) }, l))),
     body));
-  await ({ overview, issues, users, promo, gens, models, config }[tab] ?? overview)(body);
+  await ({ overview, issues, users, payments, promo, gens, models, config }[tab] ?? overview)(body);
 }
 
 async function overview(body) {
@@ -94,7 +94,7 @@ async function users(body) {
 
 function editUser(u, reload) {
   const credits = h("input", { class: "input", type: "number", value: u.credits });
-  const plan = h("select", { class: "select" }, ["free", "pro", "business"].map((p) => h("option", { selected: p === u.plan }, p)));
+  const plan = h("select", { class: "select" }, ["free", "pro", "ultra"].map((p) => h("option", { selected: p === u.plan }, p)));
   const exp = h("input", { class: "input", type: "date", value: u.plan_expires_at ? u.plan_expires_at.slice(0, 10) : "" });
   const role = h("select", { class: "select" }, ["user", "admin"].map((p) => h("option", { selected: p === u.role }, p)));
   const banned = h("input", { type: "checkbox", checked: u.banned });
@@ -107,6 +107,40 @@ function editUser(u, reload) {
     if (error) return toast(error.message, "bad");
     toast("Saqlandi"); m.close(); reload();
   } }, "Saqlash")]);
+}
+
+async function payments(body) {
+  const box = h("div", {});
+  let filter = "pending";
+  const seg = h("div", { class: "seg" });
+  const drawSeg = () => seg.replaceChildren(...[["pending", "Kutilmoqda"], ["approved", "Tasdiqlangan"], ["rejected", "Rad etilgan"], ["all", "Hammasi"]].map(([v, l]) => h("button", { type: "button", class: v === filter ? "on" : "", onclick: () => { filter = v; drawSeg(); load(); } }, l)));
+  const decide = async (r, approve) => {
+    const note = approve ? "" : (prompt("Rad etish sababi (foydalanuvchi ko‘radi):") ?? "");
+    if (!approve && note === null) return;
+    const { data, error } = await sb.rpc("afeks_decide_payment", { p_id: r.id, p_approve: approve, p_note: note || null });
+    if (error || data?.ok === false) return toast(error?.message ?? data?.error ?? "Xato", "bad");
+    toast(approve ? `Tasdiqlandi: +${r.credits} kredit` : "Rad etildi"); load();
+  };
+  async function load() {
+    let q = sb.from("payment_requests").select("*, profiles(email,full_name)").order("created_at", { ascending: false }).limit(200);
+    if (filter !== "all") q = q.eq("status", filter);
+    const { data, error } = await q;
+    if (error) return box.replaceChildren(h("div", { class: "notice bad" }, error.message));
+    const sum = (data ?? []).filter((r) => r.status === "approved").reduce((a, r) => a + (r.amount_uzs ?? 0), 0);
+    box.replaceChildren(
+      filter === "approved" ? h("div", { class: "kpi", style: { marginBottom: "12px" } }, h("span", {}, "Tasdiqlangan tushum"), h("b", {}, sum.toLocaleString("ru-RU") + " so‘m")) : null,
+      !data?.length ? h("p", { class: "muted" }, "So‘rov yo‘q.") : h("div", { class: "tbl-wrap" }, h("table", { class: "tbl" },
+        h("thead", {}, h("tr", {}, ["Vaqt", "Foydalanuvchi", "Paket", "Summa", "Chek", "Izoh", "Holat", ""].map((t) => h("th", {}, t)))),
+        h("tbody", {}, data.map((r) => h("tr", {},
+          h("td", { class: "muted" }, fmtDate(r.created_at)), h("td", {}, r.profiles?.full_name ?? "", h("br"), h("small", { class: "muted" }, r.profiles?.email ?? "")),
+          h("td", {}, r.title), h("td", {}, h("b", {}, (r.amount_uzs ?? 0).toLocaleString("ru-RU"))),
+          h("td", {}, r.receipt_url ? h("a", { href: r.receipt_url, target: "_blank", rel: "noopener" }, "ko‘rish") : "—"),
+          h("td", { style: { maxWidth: "220px", fontSize: "13px" } }, r.note ?? ""),
+          h("td", {}, h("span", { class: "badge " + ({ approved: "ok", rejected: "bad" }[r.status] ?? "acc") }, r.status)),
+          h("td", {}, r.status === "pending" ? h("div", { class: "row" }, h("button", { class: "btn sm primary", type: "button", onclick: () => decide(r, true) }, icon("check"), "Tasdiqlash"), h("button", { class: "btn sm danger", type: "button", onclick: () => decide(r, false) }, "Rad")) : h("small", { class: "muted" }, r.admin_note ?? ""))))))));
+  }
+  body.append(h("div", { class: "row" }, h("h2", { style: { fontSize: "20px", margin: 0 } }, "To‘lov so‘rovlari"), h("span", { class: "spacer" }), seg), box);
+  drawSeg(); load();
 }
 
 function randCode() {
@@ -256,6 +290,11 @@ async function config(body) {
   body.append(
     field("colab_url", "Google Colab video server URL", "Masalan: https://silver-cooks-hope.loca.lt — Colab har qayta ishga tushganda URL o‘zgaradi, shu yerga yangisini qo‘ying. Server POST /generate {prompt, image_url, duration} qabul qilib, video (mp4) yoki {url} qaytarishi kerak.", "url"),
     field("cloudflare_worker_url", "Cloudflare FLUX Worker URL", "Siz yozgan Worker’ni deploy qilgandan keyingi manzil (…workers.dev). Worker’dagi API_KEY ni Supabase’da CF_WORKER_KEY secret sifatida saqlang.", "url"),
+    field("clone_url", "Ovoz klonlash serveri (Colab F5-TTS) URL", "colab/afeks_voice_server.ipynb ni ishga tushiring va chiqgan https://…trycloudflare.com manzilini shu yerga qo‘ying. Bo‘sh bo‘lsa — klon ovoz o‘rniga oddiy AI ovoz ishlaydi.", "url"),
+    field("google_client_id", "Google Client ID", "Ommaviy ID (…apps.googleusercontent.com). Client secret bu yerga kiritilmaydi va kerak emas."),
+    field("payment_info", "To‘lov rekvizitlari", "Foydalanuvchi to‘lov oynasida ko‘radi: karta raqami (Uzcard/Humo), egasi, Click/Payme havolasi."),
+    field("topup", "Kredit paketlari va oylik tariflar narxi", "id, title, credits, amount_uzs; tarif uchun qo‘shimcha plan va plan_days."),
+    field("plans", "Tarif tavsiflari", "Har tarifdagi modellar ro‘yxati va narx matni."),
     field("announcement", "E’lon", "Barcha foydalanuvchilarga yuqorida ko‘rinadigan xabar. Bo‘sh — ko‘rinmaydi."),
     field("limits", "Rate limit va oylik kreditlar (tarif bo‘yicha)", "per_minute — daqiqadagi so‘rov, per_day — kunlik, credits_month — oylik kredit (ma’lumot uchun)."),
     field("costs", "Narxlar (kredit)", "Har bir amal necha kredit turadi. 0 — bepul."));

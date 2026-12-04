@@ -1,20 +1,21 @@
-// Ilova qobig'i: yon panel, yuqori panel, chat tarixi
-import { h, $, icon, starLogo, logo, state, sb, go, isAdmin, displayName, toast, saveSettings } from "./core.js";
+// Ilova qobig'i: yon panel (Claude uslubida), yuqori panel, chat tarixi
+import { h, $, icon, logo, state, sb, go, isAdmin, displayName, saveSettings, toast, PLAN_NAME, planOf } from "./core.js";
 
 export const CAPS = [
-  { id: "chat", icon: "chat", t: "Aqlli chat", d: "Savol-javob, maslahat, matn yozish, tahlil — o‘zbek, rus, ingliz tillarida.", route: "/app", prompt: "" },
-  { id: "image", icon: "image", t: "Rasm yasash", d: "Matndan sifatli rasm: logo, banner, mahsulot surati, illyustratsiya.", route: "/image", prompt: "" },
-  { id: "video", icon: "video", t: "AI video", d: "Tavsif yoki rasmdan qisqa video (Seedance, Veo, Colab server).", route: "/video", prompt: "" },
-  { id: "slides", icon: "slides", t: "Prezentatsiya", d: "Mavzu → slaydlar + rasmlar + diktor ovozi → Motion video. Gamma uslubida.", route: "/slides", prompt: "" },
-  { id: "assign", icon: "book", t: "Assignment", d: "Referat, kurs ishi, maqola — internetdan izlanib, haqiqiy manbalar bilan.", route: "/assignments", prompt: "" },
-  { id: "voice", icon: "wave", t: "Ovozli suhbat", d: "Gapiring — AFEKS eshitadi, o‘ylaydi va ovoz bilan javob beradi.", route: "/app?voice=1", prompt: "" },
-  { id: "code", icon: "code", t: "Kod yozish", d: "Python, JS, Telegram bot, sayt — kod, tushuntirish va xatolarni tuzatish.", route: "/app", prompt: "Menga Python'da " },
-  { id: "translate", icon: "translate", t: "Tarjima", d: "O‘zbek ⇄ rus ⇄ ingliz ⇄ xitoy — tabiiy va aniq tarjima.", route: "/app", prompt: "Quyidagi matnni ingliz tiliga tarjima qil:\n" },
+  { id: "chat", icon: "chat", t: "Aqlli chat", d: "Savol-javob, maslahat, matn, tahlil — o‘zbek, rus, ingliz tillarida.", route: "/app", prompt: "" },
+  { id: "web", icon: "globe", t: "Veb-qidiruv", d: "Internetdan eng so‘nggi ma’lumotni manbalari bilan topadi.", route: "/app", prompt: "", web: true },
+  { id: "image", icon: "image", t: "Rasm yasash", d: "Logo, banner, mahsulot surati, illyustratsiya.", route: "/image" },
+  { id: "video", icon: "video", t: "Video", d: "Motion video kod orqali: rasmlar, animatsiya va ovoz bilan.", route: "/video" },
+  { id: "slides", icon: "slides", t: "Prezentatsiya", d: "Gamma uslubida — ko‘z oldingizda tayyorlanadi.", route: "/slides" },
+  { id: "assign", icon: "book", t: "Assignment", d: "Referat, kurs ishi — internetdan izlanib, manbalar bilan.", route: "/assignments" },
+  { id: "voice", icon: "wave", t: "Ovozli suhbat", d: "Gapiring — AFEKS ovoz bilan javob beradi.", route: "/app?voice=1" },
+  { id: "code", icon: "code", t: "Kod yozish", d: "Python, JS, bot, sayt — kod va tushuntirish.", route: "/app", prompt: "Menga Python'da " },
 ];
 
 export const MODELS = [
-  { id: "afeks-2.5", name: "AFEKS 2.5", d: "Tez · kundalik ishlar uchun · bepul" },
-  { id: "afeks-3.5-pro", name: "AFEKS 3.5 Pro", d: "Chuqur fikrlaydi · 2 model birga ishlaydi · 1 kredit" },
+  { id: "afeks-2.5", name: "AFEKS 2.5", d: "Kundalik ishlar uchun tezkor model", plan: "free" },
+  { id: "afeks-3.1-pro", name: "AFEKS 3.1 Pro", d: "Chuqurroq fikrlaydi, murakkab vazifalar", plan: "pro" },
+  { id: "afeks-3.5-pro", name: "AFEKS 3.5 Pro", d: "Eng kuchli: avval reja, keyin javob", plan: "ultra" },
 ];
 
 export async function loadChats() {
@@ -30,8 +31,7 @@ function navItem(path, ic, label, active) {
 
 function sidebar(active) {
   const p = state.profile ?? {};
-  const limits = state.appSettings.limits?.[p.plan ?? "free"] ?? {};
-  const max = Math.max(limits.credits_month ?? 30, p.credits ?? 0, 1);
+  const plan = planOf();
   const chatList = h("div", { class: "nav-sec" }, h("span", {}, "Oxirgi chatlar"));
   if (!state.chats.length) chatList.append(h("small", { class: "muted", style: { padding: "4px 12px" } }, "Hali chat yo‘q"));
   for (const c of state.chats) {
@@ -46,40 +46,43 @@ function sidebar(active) {
   }
 
   return h("aside", { class: "side" + (state.sidebarOpen ? "" : " closed"), id: "side", "aria-label": "Yon panel" },
-    h("div", { class: "row" },
-      logo("#/app", ""),
-      h("span", { class: "spacer" }),
+    h("div", { class: "row", style: { flexWrap: "nowrap" } },
+      logo("#/app", ""), h("span", { class: "spacer" }),
       h("button", { class: "icon-btn", type: "button", "aria-label": "Panelni yopish", style: { background: "transparent" }, onclick: toggleSide }, icon("menu"))),
     h("button", { class: "new-chat", type: "button", onclick: () => go("/app") }, icon("plus"), "Yangi chat"),
-    h("div", { class: "nav-sec" }, h("span", {}, "Studiyalar"),
+    h("div", { class: "nav-sec" },
       navItem("/app", "chat", "Chat", active === "chat"),
-      navItem("/image", "image", "Rasm yasash", active === "image"),
+      navItem("/image", "image", "Rasmlar", active === "image"),
       navItem("/video", "video", "Video", active === "video"),
       navItem("/slides", "slides", "Prezentatsiya", active === "slides"),
       navItem("/assignments", "book", "Assignmentlar", active === "assign")),
     chatList,
-    h("div", { class: "credit-box" },
-      h("div", { class: "row" }, h("b", {}, "Kreditlar"), h("span", { class: "spacer" }), h("span", {}, h("span", { "data-credits": "" }, p.credits ?? 0), " / ", max)),
-      h("div", { class: "bar" }, h("i", { style: { width: Math.min(100, Math.round(((p.credits ?? 0) / max) * 100)) + "%" } })),
-      h("div", { class: "row", style: { fontSize: "12px" } },
-        h("span", { class: "badge acc" }, (p.plan ?? "free").toUpperCase()),
-        p.plan_expires_at ? h("span", { class: "muted" }, "→ " + new Date(p.plan_expires_at).toLocaleDateString("uz-UZ")) : null,
-        h("span", { class: "spacer" }),
-        h("a", { href: "#/settings/account" }, "Promo-kod"))),
-    h("button", { class: "me", type: "button", onclick: (e) => profileMenu(e.currentTarget) },
-      h("span", { class: "avatar" }, p.avatar_url ? h("img", { src: p.avatar_url, alt: "" }) : displayName()[0]?.toUpperCase()),
-      h("span", { class: "col", style: { gap: "0" } }, h("b", { style: { fontSize: "14px" } }, displayName()), h("small", { class: "muted" }, p.email?.endsWith("@telegram.afeks.uz") ? "Telegram" : p.email ?? ""))));
+    h("div", { class: "side-foot" },
+      plan === "free" ? h("a", { class: "upgrade", href: "#/settings/billing" }, icon("bolt"), h("span", {}, h("b", {}, "Pro’ga o‘tish"), h("small", {}, "Kuchliroq modellar va ko‘proq limit"))) : null,
+      h("button", { class: "me", type: "button", onclick: (e) => profileMenu(e.currentTarget) },
+        h("span", { class: "avatar" }, p.avatar_url ? h("img", { src: p.avatar_url, alt: "" }) : displayName()[0]?.toUpperCase()),
+        h("span", { class: "col grow", style: { gap: "0", minWidth: 0 } },
+          h("b", { style: { fontSize: "14px", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" } }, displayName()),
+          h("small", { class: "muted" }, `${PLAN_NAME[plan]} tarif · `, h("span", { "data-credits": "" }, p.credits ?? 0), " kredit")),
+        h("span", { class: "plan-badge plan-" + plan }, PLAN_NAME[plan]))));
 }
 
 function profileMenu(anchor) {
   document.querySelectorAll(".menu").forEach((m) => m.remove());
   const r = anchor.getBoundingClientRect();
-  const m = h("div", { class: "menu", style: { left: r.left + "px", bottom: window.innerHeight - r.top + 6 + "px" } },
-    h("a", { href: "#/settings" }, icon("settings"), "Sozlamalar"),
-    h("button", { type: "button", onclick: () => saveSettings({ theme: document.documentElement.dataset.theme === "dark" ? "light" : "dark" }) },
+  const item = (href, ic, label) => h("a", { href, onclick: () => m.remove() }, icon(ic), label);
+  const m = h("div", { class: "menu", style: { left: r.left + "px", bottom: window.innerHeight - r.top + 6 + "px", minWidth: Math.max(240, r.width) + "px" } },
+    h("div", { class: "menu-head" }, h("b", {}, displayName()), h("small", { class: "muted" }, state.profile?.email?.includes("@phone.afeks.uz") ? state.profile?.phone : state.profile?.email)),
+    item("#/settings", "settings", "Sozlamalar"),
+    item("#/settings/billing", "gift", "Tarif va hisobni to‘ldirish"),
+    item("#/settings/usage", "bolt", "Foydalanish limiti"),
+    item("#/settings/privacy", "shield", "Maxfiylik"),
+    item("#/settings/security", "shield", "Xavfsizlik"),
+    h("button", { type: "button", onclick: () => { saveSettings({ theme: document.documentElement.dataset.theme === "dark" ? "light" : "dark" }); m.remove(); } },
       icon(document.documentElement.dataset.theme === "dark" ? "sun" : "moon"), "Mavzuni almashtirish"),
-    isAdmin() ? h("a", { href: "#/admin" }, icon("shield"), "Admin panel") : null,
-    h("a", { href: "#/" }, icon("globe"), "Bosh sahifa"),
+    isAdmin() ? item("#/admin", "shield", "Admin panel") : null,
+    item("#/", "globe", "Bosh sahifa"),
+    h("a", { href: "https://t.me/amirhonsh", target: "_blank", rel: "noopener" }, icon("tg"), "Yordam"),
     h("button", { type: "button", onclick: async () => { await sb.auth.signOut(); location.hash = "/"; location.reload(); } }, icon("logout"), "Chiqish"));
   document.body.append(m);
   setTimeout(() => document.addEventListener("click", function off(e) { if (!m.contains(e.target)) { m.remove(); document.removeEventListener("click", off); } }), 0);
@@ -115,6 +118,17 @@ export function shell(active, title, topRight = []) {
 }
 
 export function needCredits(e) {
-  if (e?.code === "credits") toast(e.message + " — Sozlamalar → Hisob bo‘limida promo-kod kiriting.", "bad");
+  if (e?.code === "credits") toast("Kredit yetarli emas. Hisobni to‘ldiring yoki promo-kod kiriting.", "bad");
+  else if (e?.code === "plan") toast(e.message, "bad");
   else toast(e.message || String(e), "bad");
+}
+
+export function upgradeModal(model) {
+  import("./core.js").then(({ modal }) => {
+    const need = model.plan === "ultra" ? "Ultra" : "Pro";
+    const m = modal(`${model.name} — ${need} tarifda`, h("div", { class: "col" },
+      h("p", { style: { margin: 0 } }, `${model.name} — ${model.d.toLowerCase()}. Bu model ${need} tarif ochilganda ishlaydi.`),
+      h("ul", { class: "muted", style: { margin: 0, paddingLeft: "18px" } }, h("li", {}, "Kuchliroq va chuqurroq javoblar"), h("li", {}, "Ko‘proq kunlik limit va kredit"), h("li", {}, "Ustuvor navbat"))),
+      [h("button", { class: "btn", type: "button", onclick: () => m.close() }, "Keyinroq"), h("a", { class: "btn primary", href: "#/settings/billing", onclick: () => m.close() }, `${need}’ni ochish`)]);
+  });
 }

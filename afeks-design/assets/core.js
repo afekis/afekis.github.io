@@ -22,7 +22,7 @@ export function h(tag, attrs = {}, ...kids) {
   for (const [k, v] of Object.entries(attrs || {})) {
     if (v === undefined || v === null || v === false) continue;
     if (k === "class") el.className = v;
-    else if (k === "style" && typeof v === "object") Object.assign(el.style, v);
+    else if (k === "style" && typeof v === "object") { for (const [sk, sv] of Object.entries(v)) { if (sv == null) continue; if (sk.startsWith("--")) el.style.setProperty(sk, sv); else el.style[sk] = sv; } }
     else if (k.startsWith("on") && typeof v === "function") el.addEventListener(k.slice(2).toLowerCase(), v);
     else if (k === "html") el.innerHTML = v;
     else if (v === true) el.setAttribute(k, "");
@@ -208,7 +208,7 @@ export async function loadProfile() {
     ({ data } = await sb.from("profiles").select("*").eq("id", state.user.id).maybeSingle());
   }
   state.profile = data;
-  state.settings = { theme: "dark", model: "afeks-2.5", temperature: 0.7, instructions: "", language: "auto", autoSpeak: false, aiVoice: true, voiceRate: 1, sendOnEnter: true, ...(data?.settings ?? {}) };
+  state.settings = { theme: "dark", model: "afeks-2.5", temperature: 0.7, instructions: "", language: "auto", autoSpeak: false, aiVoice: true, voiceRate: 1, voice: "Kore", sttLang: "uz", web: false, sendOnEnter: true, autoPublic: false, saveHistory: true, showThinking: true, ...(data?.settings ?? {}) };
   applyTheme();
   return data;
 }
@@ -233,40 +233,85 @@ export const isAdmin = () => state.profile?.role === "admin";
 export const displayName = () => state.profile?.full_name || state.user?.email?.split("@")[0] || "Do'stim";
 
 // ---------------------------------------------------------------- ovoz
+export const VOICES = [
+  ["Kore", "Kore — ayol, aniq"], ["Aoede", "Aoede — ayol, yumshoq"], ["Leda", "Leda — ayol, yosh"], ["Zephyr", "Zephyr — ayol, yorqin"],
+  ["Puck", "Puck — erkak, quvnoq"], ["Charon", "Charon — erkak, chuqur"], ["Fenrir", "Fenrir — erkak, kuchli"], ["Orus", "Orus — erkak, vazmin"],
+];
+function pcmToBuffer(ctx, bytes, rate) {
+  const s = new Int16Array(bytes.buffer, bytes.byteOffset, Math.floor(bytes.byteLength / 2));
+  const buf = ctx.createBuffer(1, s.length, rate);
+  const ch = buf.getChannelData(0);
+  for (let i = 0; i < s.length; i++) ch[i] = s[i] / 32768;
+  return buf;
+}
+/** Matnni ovozga aylantiradi va AudioBuffer qaytaradi (Gemini yoki klon ovoz). */
+export async function synthBuffer(ctx, text, voice) {
+  const v = voice ?? state.settings.voice ?? "Kore";
+  let d = null;
+  if (String(v).startsWith("clone:")) {
+    try { d = await api("clone-tts", { voice_id: v.slice(6), text }); }
+    catch (e) { if (!speech._cloneWarned) { toast("Klon ovoz serveri hozir o‘chiq — oddiy ovoz ishlatildi."); speech._cloneWarned = true; } }
+  }
+  if (!d) d = await api("tts", { text, voice: String(v).startsWith("clone:") ? "Kore" : v });
+  const bytes = Uint8Array.from(atob(d.audio_base64), (c) => c.charCodeAt(0));
+  const mime = d.mime ?? "";
+  if (/wav|mpeg|mp3|ogg/.test(mime)) return await ctx.decodeAudioData(bytes.buffer.slice(0));
+  const rate = Number((mime.match(/rate=(\d+)/) ?? [])[1] ?? 24000);
+  return pcmToBuffer(ctx, bytes, rate);
+}
+function splitText(text) {
+  const parts = text.match(/[^.!?…\n]+[.!?…]*\s*/g) ?? [text];
+  const out = [];
+  let cur = "";
+  for (const p of parts) {
+    if ((cur + p).length > 220 && cur) { out.push(cur.trim()); cur = p; } else cur += p;
+    if (out.length === 0 && cur.length > 90) { out.push(cur.trim()); cur = ""; } // birinchi bo'lak qisqa — tez boshlansin
+  }
+  if (cur.trim()) out.push(cur.trim());
+  return out.filter(Boolean);
+}
 export const speech = {
-  audio: null, ctx: null,
+  ctx: null, src: null, token: 0, _cloneWarned: false,
   stop() {
+    this.token++;
     speechSynthesis.cancel();
-    if (this.audio) { try { this.audio.stop(); } catch { /* */ } this.audio = null; }
+    if (this.src) { try { this.src.stop(); } catch { /* */ } this.src = null; }
   },
   clean(text) {
-    return text.replace(/```[\s\S]*?```/g, " kod bloki. ").replace(/[#*_>`|]/g, "").replace(/\[(.*?)\]\(.*?\)/g, "$1").replace(/\n+/g, ". ").slice(0, 2800);
+    return String(text).replace(/```[\s\S]*?```/g, " ").replace(/\[(\d+)\]/g, "").replace(/[#*_>`|]/g, "").replace(/\[(.*?)\]\(.*?\)/g, "$1").replace(/\n+/g, ". ").slice(0, 4000);
   },
+  /** Bo'laklab o'qiydi: birinchi bo'lak darhol, keyingilari oldindan tayyorlanadi. */
   async speak(text, onEnd) {
     this.stop();
-    const clean = this.clean(text);
-    if (state.settings.aiVoice !== false) {
-      try {
-        const d = await api("tts", { text: clean });
-        const pcm = Uint8Array.from(atob(d.pcm_base64), (c) => c.charCodeAt(0));
-        this.ctx = this.ctx || new AudioContext();
-        const samples = new Int16Array(pcm.buffer, pcm.byteOffset, Math.floor(pcm.byteLength / 2));
-        const buf = this.ctx.createBuffer(1, samples.length, d.sample_rate || 24000);
-        const ch = buf.getChannelData(0);
-        for (let i = 0; i < samples.length; i++) ch[i] = samples[i] / 32768;
-        const src = this.ctx.createBufferSource();
-        src.buffer = buf; src.playbackRate.value = state.settings.voiceRate || 1;
-        src.connect(this.ctx.destination);
-        src.onended = () => onEnd?.();
-        src.start();
-        this.audio = src;
-        return;
-      } catch { /* brauzer ovoziga o'tamiz */ }
-    }
-    const u = new SpeechSynthesisUtterance(clean);
+    const my = this.token;
+    const chunks = splitText(this.clean(text));
+    if (!chunks.length) { onEnd?.(); return; }
+    if (state.settings.aiVoice === false) return this.browser(chunks.join(" "), onEnd);
+    this.ctx = this.ctx || new AudioContext();
+    if (this.ctx.state === "suspended") await this.ctx.resume();
+    const jobs = [];
+    const get = (i) => (jobs[i] ??= synthBuffer(this.ctx, chunks[i]).catch(() => null));
+    try {
+      for (let i = 0; i < chunks.length; i++) {
+        get(i); get(i + 1); get(i + 2);
+        const buf = await get(i);
+        if (my !== this.token) return;
+        if (!buf) { if (i === 0) return this.browser(chunks.join(" "), onEnd); continue; }
+        await new Promise((res) => {
+          const src = this.ctx.createBufferSource();
+          src.buffer = buf; src.playbackRate.value = state.settings.voiceRate || 1;
+          src.connect(this.ctx.destination);
+          src.onended = res; src.start(); this.src = src;
+        });
+        if (my !== this.token) return;
+      }
+      onEnd?.();
+    } catch { if (my === this.token) this.browser(chunks.join(" "), onEnd); }
+  },
+  browser(text, onEnd) {
+    const u = new SpeechSynthesisUtterance(text);
     const voices = speechSynthesis.getVoices();
-    const pref = state.settings.voiceName && voices.find((v) => v.name === state.settings.voiceName);
-    u.voice = pref || voices.find((v) => /^uz/i.test(v.lang)) || voices.find((v) => /^tr|^ru/i.test(v.lang)) || null;
+    u.voice = voices.find((v) => /^uz/i.test(v.lang)) || voices.find((v) => /^tr|^ru/i.test(v.lang)) || null;
     u.rate = state.settings.voiceRate || 1;
     u.onend = () => onEnd?.();
     speechSynthesis.speak(u);
@@ -314,9 +359,10 @@ export class Recorder {
     });
   }
 }
-export async function transcribe(blob) {
+export async function transcribe(blob, lang) {
   const f = new FormData();
   f.append("file", blob, blob.type.includes("mp4") ? "audio.mp4" : "audio.webm");
+  f.append("language", lang ?? state.settings.sttLang ?? "uz");
   const d = await api("transcribe", f, { form: true });
   return d.text ?? "";
 }
@@ -334,3 +380,9 @@ export async function render() {
   go("/");
 }
 window.addEventListener("hashchange", render);
+
+// ---------------------------------------------------------------- tariflar
+export const PLAN_RANK = { free: 0, pro: 1, ultra: 2, business: 2 };
+export const PLAN_NAME = { free: "Free", pro: "Pro", ultra: "Ultra", business: "Ultra" };
+export const planOf = () => (state.profile?.plan ?? "free");
+export const canUse = (minPlan) => isAdmin() || (PLAN_RANK[planOf()] ?? 0) >= (PLAN_RANK[minPlan] ?? 0);

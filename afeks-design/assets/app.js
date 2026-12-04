@@ -3,7 +3,10 @@ import { sb, state, route, render, go, configured, loadProfile, loadAppSettings,
 import { loadChats, toggleSide } from "./shell.js";
 import { landing, login, setupNeeded, legal } from "./landing.js";
 import { chatView } from "./chat.js";
-import { imageStudio, videoStudio, slidesStudio } from "./studios.js";
+import { imageStudio } from "./images.js";
+import { videoStudio } from "./video.js";
+import { slidesStudio, publicDeck } from "./slides.js";
+import { onboarding } from "./onboarding.js";
 import { assignmentsView } from "./assign.js";
 import { settingsView } from "./settings.js";
 import { adminView } from "./admin.js";
@@ -17,20 +20,23 @@ const authed = (fn) => async (...a) => {
   }
   if (!state.user) { go("/login"); return; }
   if (state.profile?.banned) { $("#app").innerHTML = '<div class="sec"><h1>Akkaunt bloklangan</h1><p class="muted">Savollar uchun: Telegram @amirhonsh</p></div>'; return; }
-  return fn(...a);
+  const out = await fn(...a);
+  if (!state.settings.onboarded) onboarding();
+  return out;
 };
 
 route(/^\/$/, () => landing());
 route(/^\/login(?:\?(.*))?$/, (q) => (state.user ? go("/app") : login(q)));
 route(/^\/terms$/, () => legal("terms"));
 route(/^\/privacy$/, () => legal("privacy"));
+route(/^\/p\/([\w-]+)$/, (id) => publicDeck(id));
 route(/^\/app(?:\?(.*))?$/, authed((q) => chatView(null, q ?? "")));
 route(/^\/c\/([\w-]+)$/, authed((id) => chatView(id)));
 route(/^\/image$/, authed(() => imageStudio()));
 route(/^\/video$/, authed(() => videoStudio()));
 route(/^\/slides(?:\/([\w-]+))?$/, authed((id) => slidesStudio(id)));
 route(/^\/assignments(?:\/([\w-]+))?$/, authed((id) => assignmentsView(id)));
-route(/^\/settings(?:\/(\w+))?$/, authed((t) => settingsView(t ?? "general")));
+route(/^\/settings(?:\/([\w-]+))?$/, authed((t) => settingsView(t ?? "general")));
 route(/^\/admin(?:\/(\w+))?$/, authed((t) => adminView(t ?? "overview")));
 
 async function onSession(session) {

@@ -1,8 +1,9 @@
-// Sozlamalar (Claude Code uslubida: bo'limlar, aniq izohlar, darhol saqlanadi)
-import { h, icon, state, sb, toast, saveSettings, loadProfile, speech, fmtDate, go } from "./core.js";
+// Sozlamalar — Claude uslubida: chap menyu, aniq izohlar, darhol saqlanadi
+import { h, icon, state, sb, toast, saveSettings, loadProfile, speech, fmtDate, go, VOICES, Recorder, PLAN_NAME, planOf, displayName, modal } from "./core.js";
 import { shell, MODELS, renderSidebar } from "./shell.js";
 
-const TABS = [["general", "Umumiy"], ["model", "Model"], ["voice", "Ovoz"], ["account", "Hisob va promo-kod"], ["usage", "Limitlar"], ["keys", "Tugmalar"], ["data", "Ma’lumotlar"]];
+const TABS = [["general", "Umumiy", "settings"], ["model", "Model", "star"], ["voice", "Ovoz", "speaker"], ["billing", "Tarif va to‘lov", "gift"], ["usage", "Foydalanish", "bolt"], ["privacy", "Maxfiylik", "shield"], ["security", "Xavfsizlik", "shield"], ["keys", "Tugmalar", "code"]];
+const som = (n) => Number(n ?? 0).toLocaleString("ru-RU").replace(/,/g, " ") + " so‘m";
 
 function row(title, desc, control) {
   return h("div", { class: "set-row" }, h("div", { class: "l" }, h("b", {}, title), desc ? h("span", {}, desc) : null), control);
@@ -10,136 +11,273 @@ function row(title, desc, control) {
 function toggle(key, onChange) {
   return h("label", { class: "switch" }, h("input", { type: "checkbox", checked: !!state.settings[key], "aria-label": key, onchange: async (e) => { await saveSettings({ [key]: e.target.checked }); onChange?.(e.target.checked); toast("Saqlandi"); } }), h("span", {}));
 }
-function select(key, options) {
-  return h("select", { class: "select", style: { width: "auto", minWidth: "200px" }, onchange: async (e) => { await saveSettings({ [key]: e.target.value }); toast("Saqlandi"); } },
-    options.map(([v, l]) => h("option", { value: v, selected: String(state.settings[key]) === String(v) }, l)));
+function select(key, options, onChange) {
+  return h("select", { class: "select", style: { width: "auto", minWidth: "200px" }, onchange: async (e) => { await saveSettings({ [key]: e.target.value }); onChange?.(e.target.value); toast("Saqlandi"); } },
+    options.map(([v, l, dis]) => h("option", { value: v, disabled: !!dis, selected: String(state.settings[key]) === String(v) }, l)));
 }
+const H = (t, sub) => h("div", { class: "set-h" }, h("h2", {}, t), sub ? h("p", { class: "muted" }, sub) : null);
 
 export async function settingsView(tab = "general") {
+  if (tab === "account") tab = "billing";
+  if (tab === "data") tab = "privacy";
   const view = shell("settings", "Sozlamalar");
-  const body = h("div", {});
-  const tabs = h("div", { class: "tabs", role: "tablist" }, TABS.map(([id, l]) => h("button", { type: "button", role: "tab", class: id === tab ? "on" : "", "aria-selected": String(id === tab), onclick: () => go("/settings/" + id) }, l)));
-  view.append(h("div", { class: "wrap" }, h("div", { class: "studio-head" }, h("h1", {}, "Sozlamalar")), tabs, body));
+  const body = h("div", { class: "set-body" });
+  const nav = h("nav", { class: "set-nav", "aria-label": "Sozlamalar bo‘limlari" }, TABS.map(([id, l, ic]) => h("a", { href: "#/settings/" + id, class: id === tab ? "on" : "", "aria-current": id === tab ? "page" : null }, icon(ic), l)));
+  view.append(h("div", { class: "wrap" }, h("h1", { class: "set-title" }, "Sozlamalar"), h("div", { class: "set-layout" }, nav, body)));
   const p = state.profile ?? {};
 
+  // ------------------------------------------------ Umumiy
   if (tab === "general") {
-    body.append(
-      row("Mavzu", "Yorug‘, qorong‘i yoki tizimga mos.", select("theme", [["system", "Tizim bo‘yicha"], ["light", "Yorug‘"], ["dark", "Qorong‘i"]])),
+    const name = h("input", { class: "input", value: p.full_name ?? "", style: { width: "240px" }, "aria-label": "Ism" });
+    body.append(H("Umumiy", "Ko‘rinish va asosiy xulq."),
+      row("Ism", "AFEKS sizga shu ism bilan murojaat qiladi.", h("div", { class: "row" }, name, h("button", { class: "btn", type: "button", onclick: async () => {
+        const { error } = await sb.from("profiles").update({ full_name: name.value.trim() }).eq("id", state.user.id);
+        if (error) return toast(error.message, "bad");
+        await loadProfile(); renderSidebar(); toast("Saqlandi");
+      } }, "Saqlash"))),
+      row("Mavzu", "Yorug‘, qorong‘i yoki tizimga mos.", select("theme", [["dark", "Qorong‘i"], ["light", "Yorug‘"], ["system", "Tizim bo‘yicha"]], () => location.reload())),
       row("Javob tili", "AFEKS qaysi tilda javob bersin.", select("language", [["auto", "Men yozgan tilda"], ["o'zbek (lotin)", "O‘zbek (lotin)"], ["o'zbek (kirill)", "O‘zbek (kirill)"], ["rus", "Rus"], ["ingliz", "Ingliz"]])),
-      row("Enter bilan yuborish", "O‘chirilsa — Ctrl+Enter bilan yuboriladi, Enter yangi qator.", toggle("sendOnEnter")),
-      row("Ism", "Sidebar va salomlashuvda ko‘rinadi.", (() => {
-        const inp = h("input", { class: "input", value: p.full_name ?? "", style: { width: "240px" } });
-        return h("div", { class: "row" }, inp, h("button", { class: "btn", type: "button", onclick: async () => {
-          const { error } = await sb.from("profiles").update({ full_name: inp.value }).eq("id", state.user.id);
-          if (error) return toast(error.message, "bad");
-          await loadProfile(); renderSidebar(); toast("Saqlandi");
-        } }, "Saqlash"));
-      })()));
+      row("Enter bilan yuborish", "O‘chirilsa — Ctrl+Enter bilan yuboriladi.", toggle("sendOnEnter")),
+      row("Fikrlashni ko‘rsatish", "Javob paytida modelning fikrlash jarayoni xira matnda ko‘rinadi.", toggle("showThinking")),
+      row("Internetdan qidiruv (standart)", "Yangi xabarlarda veb-qidiruv yoqilgan bo‘lsin.", toggle("web")));
   }
 
+  // ------------------------------------------------ Model
   if (tab === "model") {
     const temp = h("input", { type: "range", min: "0", max: "1.2", step: "0.1", value: state.settings.temperature ?? 0.7, "aria-label": "Ijodkorlik" });
     const tv = h("b", { style: { width: "34px" } }, String(state.settings.temperature ?? 0.7));
     temp.oninput = () => (tv.textContent = temp.value);
     temp.onchange = async () => { await saveSettings({ temperature: Number(temp.value) }); toast("Saqlandi"); };
-    const instr = h("textarea", { class: "textarea", rows: "6", placeholder: "Masalan: Men dizaynerman. Javoblarni qisqa, ro‘yxat ko‘rinishida yoz. Kod misollarini Python’da ber." });
+    const instr = h("textarea", { class: "textarea", rows: "6", placeholder: "Masalan: Men dizaynerman. Javoblarni qisqa, ro‘yxat ko‘rinishida yoz." });
     instr.value = state.settings.instructions ?? "";
-    body.append(
-      row("Standart model", "Yangi chatlar shu model bilan boshlanadi.", select("model", MODELS.map((m) => [m.id, m.name]))),
-      h("div", { class: "grid", style: { margin: "16px 0" } }, MODELS.map((m) => h("div", { class: "card" }, h("b", {}, m.name), h("p", { class: "muted", style: { margin: "6px 0 0", fontSize: "14px" } }, m.d)))),
-      row("Ijodkorlik (temperature)", "0 — aniq va barqaror, 1+ — ijodiy va xilma-xil.", h("div", { class: "row" }, temp, tv)),
-      h("div", { class: "set-row", style: { flexDirection: "column", alignItems: "stretch" } },
-        h("div", { class: "l" }, h("b", {}, "Shaxsiy ko‘rsatmalar"), h("span", {}, "Har bir chatda AFEKS shu ko‘rsatmalarni hisobga oladi (CLAUDE.md kabi).")),
-        instr, h("div", {}, h("button", { class: "btn primary", type: "button", onclick: async () => { await saveSettings({ instructions: instr.value }); toast("Ko‘rsatmalar saqlandi"); } }, "Saqlash"))));
+    const canUse = (m) => state.profile?.role === "admin" || ({ free: 0, pro: 1, ultra: 2 }[planOf()] ?? 0) >= ({ free: 0, pro: 1, ultra: 2 }[m.plan] ?? 0);
+    body.append(H("Model", "Qaysi AFEKS modeli bilan ishlashni tanlang."),
+      h("div", { class: "model-cards" }, MODELS.map((m) => h("button", { type: "button", class: "model-card" + (state.settings.model === m.id ? " on" : "") + (canUse(m) ? "" : " locked"), onclick: async () => {
+        if (!canUse(m)) return go("/settings/billing");
+        await saveSettings({ model: m.id }); settingsView("model");
+      } }, h("div", { class: "row" }, h("b", {}, m.name), h("span", { class: "plan-badge plan-" + m.plan }, PLAN_NAME[m.plan])), h("p", {}, m.d), canUse(m) ? null : h("small", {}, "🔒 ", PLAN_NAME[m.plan], " tarifida ochiladi")))),
+      row("Ijodkorlik", "0 — aniq va barqaror, 1+ — ijodiy.", h("div", { class: "row" }, temp, tv)),
+      h("div", { class: "set-row col-row" },
+        h("div", { class: "l" }, h("b", {}, "Shaxsiy ko‘rsatmalar"), h("span", {}, "Har bir chatda AFEKS shularni hisobga oladi.")),
+        instr, h("div", {}, h("button", { class: "btn primary", type: "button", onclick: async () => { await saveSettings({ instructions: instr.value }); toast("Saqlandi"); } }, "Saqlash"))));
   }
 
+  // ------------------------------------------------ Ovoz (+ klonlash)
   if (tab === "voice") {
-    const voices = speechSynthesis.getVoices();
-    const rate = h("input", { type: "range", min: "0.6", max: "1.6", step: "0.1", value: state.settings.voiceRate ?? 1, "aria-label": "Tezlik" });
+    const rate = h("input", { type: "range", min: "0.7", max: "1.5", step: "0.05", value: state.settings.voiceRate ?? 1, "aria-label": "Tezlik" });
     rate.onchange = async () => { await saveSettings({ voiceRate: Number(rate.value) }); toast("Saqlandi"); };
-    body.append(
-      row("AI ovoz (Gemini TTS)", "Tabiiyroq ovoz. O‘chirilsa yoki ishlamasa — brauzer ovozi.", toggle("aiVoice")),
-      row("Javoblarni avtomatik o‘qish", "Har bir javob tugagach ovoz bilan o‘qiladi.", toggle("autoSpeak")),
-      row("Brauzer ovozi", "Zaxira ovoz.", h("select", { class: "select", style: { width: "auto", maxWidth: "280px" }, onchange: async (e) => { await saveSettings({ voiceName: e.target.value }); } },
-        h("option", { value: "" }, "Avtomatik"), voices.map((v) => h("option", { value: v.name, selected: v.name === state.settings.voiceName }, `${v.name} (${v.lang})`)))),
+    const { data: myVoices } = await sb.from("voices").select("*").order("created_at", { ascending: false });
+    const voiceOpts = [...VOICES, ...(myVoices ?? []).map((v) => ["clone:" + v.id, "🎙 " + v.name + " (klon)"])];
+    const cloneOn = !!String(state.appSettings.clone_url ?? "").trim();
+    body.append(H("Ovoz", "Javoblarni o‘qish, ovozli suhbat va videolardagi diktor ovozi."),
+      row("Ovoz", "Chat, ovozli suhbat va motion videolarda ishlatiladi.", select("voice", voiceOpts)),
+      row("Sinab ko‘rish", "", h("button", { class: "btn", type: "button", onclick: () => speech.speak(`Salom, ${displayName()}! Men AFEKS. Bugun nima qilamiz?`) }, icon("speaker"), "Eshitish")),
       row("Tezlik", "Gapirish tezligi.", rate),
-      row("Sinab ko‘rish", "", h("button", { class: "btn", type: "button", onclick: () => speech.speak("Salom! Men AFEKS. Sizga qanday yordam bera olaman?") }, icon("speaker"), "Eshitish")),
-      row("Ovozli suhbat", "Chatdagi to‘lqin tugmasi yoki bu yerdan.", h("a", { class: "btn primary", href: "#/app?voice=1" }, icon("wave"), "Boshlash")));
+      row("AI ovoz", "Tabiiy neyron ovoz. O‘chirilsa — brauzer ovozi.", toggle("aiVoice")),
+      row("Javoblarni avtomatik o‘qish", "Har javob tugagach ovoz bilan o‘qiladi.", toggle("autoSpeak")),
+      row("Mikrofon tili", "Nutqni tanish aniqroq bo‘ladi.", select("sttLang", [["uz", "O‘zbek"], ["ru", "Rus"], ["en", "Ingliz"], ["auto", "Avtomatik"]])),
+      H("Ovozni klonlash", cloneOn ? "O‘z ovozingizni yozing — AFEKS keyin sizning ovozingizda gapiradi." : "Klon server hozir ulanmagan (admin Colab URL’ni kiritishi kerak). Yozib qo‘yishingiz mumkin — server ulanganda ishlaydi."),
+      cloneRecorder(),
+      (myVoices ?? []).length ? h("div", { class: "list" }, myVoices.map((v) => h("div", { class: "list-row" }, icon("mic"), h("div", { class: "grow" }, h("b", {}, v.name), h("small", { class: "muted" }, fmtDate(v.created_at))),
+        h("audio", { src: v.audio_url, controls: true, preload: "none", style: { height: "34px" } }),
+        h("button", { class: "icon-btn danger", type: "button", "aria-label": "O‘chirish", onclick: async () => { if (!confirm("Ovoz o‘chirilsinmi?")) return; await sb.from("voices").delete().eq("id", v.id); settingsView("voice"); } }, icon("trash"))))) : null);
   }
 
-  if (tab === "account") {
+  // ------------------------------------------------ Tarif va to'lov
+  if (tab === "billing") {
+    const plans = state.appSettings.plans ?? {};
+    const topup = state.appSettings.topup ?? [];
     const code = h("input", { class: "input", placeholder: "PROMO-KOD", style: { textTransform: "uppercase", width: "220px" }, "aria-label": "Promo-kod" });
     const msg = h("div", {});
-    const { data: reds } = await sb.from("promo_redemptions").select("created_at, promo_codes(code,credits,plan,plan_days)").eq("user_id", state.user.id).order("created_at", { ascending: false });
-    body.append(
-      h("div", { class: "kpis", style: { marginBottom: "16px" } },
-        h("div", { class: "kpi" }, h("span", {}, "Tarif"), h("b", {}, (p.plan ?? "free").toUpperCase())),
+    const { data: reqs } = await sb.from("payment_requests").select("*").order("created_at", { ascending: false }).limit(20);
+    const cur = planOf();
+    body.append(H("Tarif va to‘lov", "Oylik tarif yoki kerakli miqdorda kredit (pay-as-you-go)."),
+      h("div", { class: "kpis" },
+        h("div", { class: "kpi" }, h("span", {}, "Tarif"), h("b", {}, PLAN_NAME[cur] ?? cur)),
         h("div", { class: "kpi" }, h("span", {}, "Kreditlar"), h("b", { "data-credits": "" }, p.credits ?? 0)),
-        h("div", { class: "kpi" }, h("span", {}, "Tarif muddati"), h("b", { style: { fontSize: "18px" } }, p.plan_expires_at ? fmtDate(p.plan_expires_at) : "—"))),
-      h("div", { class: "card col" },
-        h("b", {}, "Promo-kod"),
-        h("form", { class: "row", onsubmit: async (e) => {
-          e.preventDefault();
-          if (!code.value.trim()) return;
-          const { data, error } = await sb.rpc("afeks_redeem_promo", { p_code: code.value.trim() });
-          if (error || !data?.ok) { msg.replaceChildren(h("div", { class: "notice bad" }, error?.message ?? data.error)); return; }
-          msg.replaceChildren(h("div", { class: "notice" }, `Qabul qilindi! +${data.credits} kredit${data.plan ? `, ${data.plan.toUpperCase()} tarif ${data.plan_days} kunga` : ""}.`));
-          code.value = "";
-          await loadProfile(); renderSidebar();
-          setTimeout(() => settingsView("account"), 1500);
-        } }, code, h("button", { class: "btn primary", type: "submit" }, icon("gift"), "Faollashtirish")),
-        msg),
-      reds?.length ? h("div", { style: { marginTop: "16px" } }, h("b", {}, "Ishlatilgan kodlar"),
-        h("div", { class: "tbl-wrap", style: { marginTop: "8px" } }, h("table", { class: "tbl" }, h("tbody", {}, reds.map((r) => h("tr", {},
-          h("td", { class: "mono" }, r.promo_codes?.code), h("td", {}, `+${r.promo_codes?.credits ?? 0} kredit`), h("td", {}, r.promo_codes?.plan ? `${r.promo_codes.plan} · ${r.promo_codes.plan_days} kun` : ""), h("td", { class: "muted" }, fmtDate(r.created_at)))))))) : null,
-      h("p", { class: "muted", style: { fontSize: "14px", marginTop: "18px" } }, "Pro yoki Biznes tarif sotib olish uchun: ", h("a", { href: "https://t.me/amirhonsh", target: "_blank", rel: "noopener" }, "Telegram @amirhonsh")));
+        h("div", { class: "kpi" }, h("span", {}, "Muddati"), h("b", { style: { fontSize: "17px" } }, p.plan_expires_at ? fmtDate(p.plan_expires_at) : "—"))),
+      h("h3", { class: "set-sub" }, "Oylik tariflar"),
+      h("div", { class: "plan-cards" }, ["free", "pro", "ultra"].map((k) => {
+        const pl = plans[k] ?? {}; const pk = topup.find((t) => t.plan === k);
+        return h("div", { class: "plan-card" + (k === cur ? " on" : "") + (k === "pro" ? " hot" : "") },
+          h("span", { class: "plan-badge plan-" + k }, PLAN_NAME[k]),
+          h("b", { class: "plan-price" }, pk ? som(pk.amount_uzs) : (pl.price ?? "0 so‘m"), pk ? h("small", {}, " / 30 kun") : null),
+          h("ul", {}, (pl.models ?? []).map((m) => h("li", {}, MODELS.find((x) => x.id === m)?.name ?? m)), h("li", {}, `${state.appSettings.limits?.[k]?.credits_month ?? "—"} kredit/oy`), h("li", {}, `Kuniga ${state.appSettings.limits?.[k]?.per_day ?? "—"} so‘rov`)),
+          k === cur ? h("button", { class: "btn", type: "button", disabled: true }, "Joriy tarif") : pk ? h("button", { class: "btn primary", type: "button", onclick: () => buy(pk) }, "Sotib olish") : null);
+      })),
+      h("h3", { class: "set-sub" }, "Kredit sotib olish (foydalanganingizcha to‘lang)"),
+      h("div", { class: "topup-grid" }, topup.filter((t) => !t.plan).map((t) => h("button", { type: "button", class: "topup", onclick: () => buy(t) }, h("b", {}, `${t.credits} kredit`), h("span", {}, som(t.amount_uzs))))),
+      h("h3", { class: "set-sub" }, "Promo-kod"),
+      h("form", { class: "row", onsubmit: async (e) => {
+        e.preventDefault();
+        if (!code.value.trim()) return;
+        const { data, error } = await sb.rpc("afeks_redeem_promo", { p_code: code.value.trim() });
+        if (error || !data?.ok) { msg.replaceChildren(h("div", { class: "notice bad" }, error?.message ?? data.error)); return; }
+        msg.replaceChildren(h("div", { class: "notice" }, `Qabul qilindi! +${data.credits} kredit${data.plan ? `, ${String(data.plan).toUpperCase()} ${data.plan_days} kunga` : ""}.`));
+        code.value = ""; await loadProfile(); renderSidebar();
+      } }, code, h("button", { class: "btn primary", type: "submit" }, icon("gift"), "Faollashtirish")), msg,
+      reqs?.length ? h("div", {}, h("h3", { class: "set-sub" }, "To‘lov so‘rovlarim"), h("div", { class: "tbl-wrap" }, h("table", { class: "tbl" }, h("tbody", {}, reqs.map((r) => h("tr", {},
+        h("td", {}, r.title), h("td", {}, som(r.amount_uzs)), h("td", {}, h("span", { class: "badge " + ({ approved: "ok", rejected: "bad" }[r.status] ?? "") }, { pending: "Kutilmoqda", approved: "Tasdiqlandi", rejected: "Rad etildi" }[r.status] ?? r.status)), h("td", { class: "muted" }, r.admin_note ?? ""), h("td", { class: "muted" }, fmtDate(r.created_at)))))))) : null);
   }
 
+  // ------------------------------------------------ Foydalanish
   if (tab === "usage") {
-    const lim = state.appSettings.limits ?? {};
+    const lim = state.appSettings.limits?.[planOf()] ?? {};
     const costs = state.appSettings.costs ?? {};
-    const since = new Date(Date.now() - 7 * 86400_000).toISOString();
-    const { data: gens } = await sb.from("generations").select("kind,status,created_at").eq("user_id", state.user.id).gte("created_at", since);
-    const byKind = {};
-    for (const g of gens ?? []) if (g.status === "ok") byKind[g.kind] = (byKind[g.kind] ?? 0) + 1;
-    const names = { chat: "Chat javoblari", image: "Rasmlar", video: "Videolar", slides: "Prezentatsiyalar", research: "Assignment izlanishlari", voice: "Ovoz" };
-    body.append(
-      h("h3", { style: { fontSize: "18px", margin: "0 0 10px" } }, "Sizning tarif limitlaringiz"),
-      h("div", { class: "kpis" }, ["free", "pro", "business"].map((pl) => h("div", { class: "kpi", style: pl === (p.plan ?? "free") ? { borderColor: "var(--accent)" } : {} },
-        h("span", {}, pl.toUpperCase() + (pl === (p.plan ?? "free") ? " · sizniki" : "")),
-        h("small", {}, `Daqiqasiga: ${lim[pl]?.per_minute ?? "—"}`), h("small", {}, `Kuniga: ${lim[pl]?.per_day ?? "—"}`), h("small", {}, `Kredit/oy: ${lim[pl]?.credits_month ?? "—"}`)))),
-      h("h3", { style: { fontSize: "18px", margin: "22px 0 10px" } }, "Narxlar (kredit)"),
+    const dayAgo = new Date(Date.now() - 86400_000).toISOString();
+    const minAgo = new Date(Date.now() - 60_000).toISOString();
+    const [{ count: dayN }, { count: minN }, { data: gens }] = await Promise.all([
+      sb.from("requests").select("id", { count: "exact", head: true }).eq("user_id", state.user.id).gte("created_at", dayAgo),
+      sb.from("requests").select("id", { count: "exact", head: true }).eq("user_id", state.user.id).gte("created_at", minAgo),
+      sb.from("generations").select("kind,status,credits,created_at").eq("user_id", state.user.id).gte("created_at", new Date(Date.now() - 30 * 86400_000).toISOString()).limit(2000)]);
+    const bar = (label, used, max, hint) => {
+      const pct = max ? Math.min(100, Math.round((used / max) * 100)) : 0;
+      return h("div", { class: "usage-row" }, h("div", { class: "row" }, h("b", {}, label), h("span", { class: "spacer" }), h("span", { class: "muted" }, `${used ?? 0} / ${max ?? "∞"}`)),
+        h("div", { class: "bar" + (pct > 85 ? " hot" : "") }, h("i", { style: { width: pct + "%" } })), hint ? h("small", { class: "muted" }, hint) : null);
+    };
+    const byKind = {}; let spent = 0;
+    for (const g of gens ?? []) if (g.status === "ok") { byKind[g.kind] = (byKind[g.kind] ?? 0) + 1; spent += Number(g.credits ?? 0); }
+    const names = { chat: "Chat", image: "Rasmlar", video: "AI video", motion: "Motion video", slides: "Prezentatsiyalar", research: "Assignmentlar", voice: "Ovoz", tts: "Ovozli o‘qish" };
+    body.append(H("Foydalanish limiti", `${PLAN_NAME[planOf()]} tarifi bo‘yicha.`),
+      bar("Kunlik so‘rovlar", dayN ?? 0, lim.per_day, "Oxirgi 24 soat ichida. Asta-sekin tiklanadi."),
+      bar("Daqiqalik so‘rovlar", minN ?? 0, lim.per_minute, "Juda tez yuborilsa vaqtincha cheklanadi."),
+      bar("Kreditlar", p.credits ?? 0, Math.max(lim.credits_month ?? 0, p.credits ?? 0), "Qolgan kreditlar. Tugasa — Tarif va to‘lov bo‘limidan to‘ldiring."),
+      h("h3", { class: "set-sub" }, `Oxirgi 30 kun · ${spent} kredit sarflandi`),
+      Object.keys(byKind).length ? h("div", { class: "kpis" }, Object.entries(byKind).map(([k, n]) => h("div", { class: "kpi" }, h("span", {}, names[k] ?? k), h("b", {}, n)))) : h("p", { class: "muted" }, "Hali foydalanilmagan."),
+      h("h3", { class: "set-sub" }, "Narxlar (kredit)"),
       h("div", { class: "tbl-wrap" }, h("table", { class: "tbl" }, h("tbody", {},
-        [["AFEKS 2.5 javobi", costs.chat_2_5], ["AFEKS 3.5 Pro javobi", costs.chat_3_5_pro], ["1 ta rasm", costs.image], ["AI video", costs.video], ["Prezentatsiya (+ har slayd rasmi)", costs.slides], ["Assignment", costs.research], ["Ovozni matnga", costs.voice]]
-          .map(([k, v]) => h("tr", {}, h("td", {}, k), h("td", {}, h("b", {}, String(v ?? 0)))))))),
-      h("h3", { style: { fontSize: "18px", margin: "22px 0 10px" } }, "Oxirgi 7 kun"),
-      Object.keys(byKind).length ? h("div", { class: "kpis" }, Object.entries(byKind).map(([k, n]) => h("div", { class: "kpi" }, h("span", {}, names[k] ?? k), h("b", {}, n)))) : h("p", { class: "muted" }, "Hali foydalanilmagan."));
+        [["AFEKS 2.5 javobi", costs.chat_2_5], ["AFEKS 3.1 Pro javobi", costs.chat_3_1_pro], ["AFEKS 3.5 Pro javobi", costs.chat_3_5_pro], ["Internet qidiruvi", costs.web_search], ["1 ta rasm", costs.image], ["Prezentatsiya (+1 har slayd rasmi)", costs.slides], ["Motion video ssenariy (+1 har sahna)", costs.motion], ["AI video", costs.video], ["Assignment", costs.research], ["Klon ovoz (har bo‘lak)", costs.clone_tts]]
+          .map(([k, v]) => h("tr", {}, h("td", {}, k), h("td", {}, h("b", {}, String(v ?? 0)))))))));
   }
 
-  if (tab === "keys") {
-    const K = [["Enter", "Xabar yuborish"], ["Shift + Enter", "Yangi qator"], ["Esc", "Javobni to‘xtatish / oynani yopish"], ["Ctrl/⌘ + K", "Yangi chat"], ["Ctrl/⌘ + B", "Yon panelni yopish/ochish"], ["Ctrl/⌘ + /", "Xabar maydoniga o‘tish"], ["Ctrl/⌘ + ,", "Sozlamalar"], ["→ / ←", "Taqdimotda slayd almashtirish"],
-      ["/rasm …", "Chatda rasm yasash"], ["/video …", "Chatda video yasash"], ["/slayd …", "Prezentatsiya studiyasini mavzu bilan ochish"], ["/assignment …", "Assignment studiyasini ochish"]];
-    body.append(h("div", { class: "tbl-wrap" }, h("table", { class: "tbl" }, h("tbody", {}, K.map(([k, d]) => h("tr", {}, h("td", { style: { width: "200px" } }, h("span", { class: "kbd" }, k)), h("td", {}, d)))))));
-  }
-
-  if (tab === "data") {
-    body.append(
-      row("Chatlarni yuklab olish", "Barcha chat va xabarlar JSON faylida.", h("button", { class: "btn", type: "button", onclick: async () => {
-        const { data: chats } = await sb.from("chats").select("*, messages(role,content,created_at)").order("created_at");
-        const a = h("a", { href: URL.createObjectURL(new Blob([JSON.stringify(chats, null, 2)], { type: "application/json" })), download: "afeks-chatlar.json" });
-        a.click();
+  // ------------------------------------------------ Maxfiylik
+  if (tab === "privacy") {
+    body.append(H("Maxfiylik", "Ma’lumotlaringiz qanday saqlanishini boshqaring."),
+      row("Chat tarixini saqlash", "O‘chirilsa — yangi chatlar saqlanmaydi (vaqtinchalik rejim).", toggle("saveHistory")),
+      row("Rasmlarni lentaga avtomatik qo‘yish", "Yangi rasmlaringiz Ilhom lentasida boshqalarga ko‘rinadi.", toggle("autoPublic")),
+      row("Ma’lumotlarni yuklab olish", "Chatlar, prezentatsiyalar va assignmentlar — JSON.", h("button", { class: "btn", type: "button", onclick: async () => {
+        const [c, d, a] = await Promise.all([sb.from("chats").select("*, messages(role,content,created_at)"), sb.from("decks").select("*"), sb.from("assignments").select("*")]);
+        h("a", { href: URL.createObjectURL(new Blob([JSON.stringify({ profile: state.profile, chats: c.data, decks: d.data, assignments: a.data }, null, 2)], { type: "application/json" })), download: "afeks-malumotlarim.json" }).click();
       } }, icon("download"), "Yuklab olish")),
       row("Barcha chatlarni o‘chirish", "Qaytarib bo‘lmaydi.", h("button", { class: "btn danger", type: "button", onclick: async () => {
         if (!confirm("Barcha chatlaringiz butunlay o‘chiriladi. Davom etasizmi?")) return;
         await sb.from("chats").delete().eq("user_id", state.user.id);
         state.chats = []; renderSidebar(); toast("O‘chirildi");
       } }, icon("trash"), "O‘chirish")),
-      row("Muammo haqida xabar berish", "Admin ko‘radi va javob beradi.", h("button", { class: "btn", type: "button", onclick: async () => {
+      row("Hisobni o‘chirish", "Hisob va barcha ma’lumotlarni o‘chirish uchun so‘rov yuboriladi.", h("button", { class: "btn danger", type: "button", onclick: async () => {
+        if (!confirm("Hisobingizni o‘chirish so‘rovi yuborilsinmi?")) return;
+        const { error } = await sb.from("issues").insert({ level: "user", source: "hisobni o‘chirish", title: "Hisobni o‘chirish so‘rovi", details: `${state.profile?.email ?? ""} (${state.user.id})`, user_id: state.user.id });
+        toast(error ? error.message : "So‘rov yuborildi. 3 kun ichida o‘chiriladi.");
+      } }, "So‘rov yuborish")),
+      h("p", { class: "muted small-note" }, "AFEKS sizning chatlaringizni boshqa foydalanuvchilarga ko‘rsatmaydi va reklama uchun sotmaydi. ", h("a", { href: "#/privacy" }, "Maxfiylik siyosati")));
+  }
+
+  // ------------------------------------------------ Xavfsizlik
+  if (tab === "security") {
+    const pw1 = h("input", { class: "input", type: "password", autocomplete: "new-password", placeholder: "Yangi parol (kamida 8 belgi)", style: { width: "260px" } });
+    const ids = state.user?.identities ?? [];
+    const provs = new Set([state.user?.app_metadata?.provider, ...ids.map((i) => i.provider)].filter(Boolean));
+    const em = state.user?.email ?? "";
+    const methods = [
+      ["Google", !!state.user?.user_metadata?.google_sub || provs.has("google")],
+      ["Email", !em.endsWith("@phone.afeks.uz") && !em.endsWith("@telegram.afeks.uz")],
+      ["Telefon (Telegram kod)", em.endsWith("@phone.afeks.uz") || !!state.profile?.phone],
+      ["Telegram", !!state.user?.user_metadata?.telegram_id],
+    ];
+    body.append(H("Xavfsizlik", "Hisobingizni himoya qiling."),
+      row("Hisob", em.endsWith(".afeks.uz") ? (state.profile?.phone ?? "Telefon/Telegram hisobi") : em, h("span", { class: "badge ok" }, "Faol")),
+      row("Kirish usullari", "Hisobingizga ulangan usullar.", h("div", { class: "row" }, methods.map(([n, on]) => h("span", { class: "badge" + (on ? " ok" : "") }, (on ? "✓ " : "") + n)))),
+      row("Parolni o‘rnatish / o‘zgartirish", "Email va parol bilan kirish uchun.", h("form", { class: "row", onsubmit: async (e) => {
+        e.preventDefault();
+        if (pw1.value.length < 8) return toast("Kamida 8 belgi", "bad");
+        const { error } = await sb.auth.updateUser({ password: pw1.value });
+        pw1.value = "";
+        toast(error ? error.message : "Parol yangilandi", error ? "bad" : "");
+      } }, pw1, h("button", { class: "btn", type: "submit" }, "Saqlash"))),
+      row("Oxirgi kirish", "", h("span", { class: "muted" }, fmtDate(state.user?.last_sign_in_at))),
+      row("Barcha qurilmalardan chiqish", "Boshqa telefon va kompyuterlardagi seanslar ham yopiladi.", h("button", { class: "btn danger", type: "button", onclick: async () => {
+        if (!confirm("Barcha qurilmalardan chiqilsinmi?")) return;
+        await sb.auth.signOut({ scope: "global" }); location.hash = "/"; location.reload();
+      } }, icon("logout"), "Hammasidan chiqish")),
+      row("Shu qurilmadan chiqish", "", h("button", { class: "btn", type: "button", onclick: async () => { await sb.auth.signOut(); location.hash = "/"; location.reload(); } }, icon("logout"), "Chiqish")),
+      row("Muammo haqida xabar", "Shubhali faollik yoki xato — admin ko‘radi.", h("button", { class: "btn", type: "button", onclick: async () => {
         const t = prompt("Muammoni qisqacha yozing:");
         if (!t) return;
-        const { error } = await sb.from("issues").insert({ level: "user", source: "foydalanuvchi", title: t.slice(0, 200), details: `${state.profile?.email ?? ""}\n${navigator.userAgent}`, user_id: state.user.id });
-        toast(error ? error.message : "Rahmat! Xabaringiz yuborildi.");
-      } }, "Xabar yuborish")),
-      row("Chiqish", "", h("button", { class: "btn", type: "button", onclick: async () => { await sb.auth.signOut(); location.hash = "/"; location.reload(); } }, icon("logout"), "Chiqish")));
+        const { error } = await sb.from("issues").insert({ level: "user", source: "foydalanuvchi", title: t.slice(0, 200), details: `${em}\n${navigator.userAgent}`, user_id: state.user.id });
+        toast(error ? error.message : "Rahmat! Yuborildi.");
+      } }, "Xabar yuborish")));
   }
+
+  // ------------------------------------------------ Tugmalar
+  if (tab === "keys") {
+    const K = [["Enter", "Xabar yuborish"], ["Shift + Enter", "Yangi qator"], ["Esc", "Javobni to‘xtatish / taqdimotdan chiqish"], ["Ctrl/⌘ + K", "Yangi chat"], ["Ctrl/⌘ + B", "Yon panel"], ["Ctrl/⌘ + /", "Xabar maydoni"], ["Ctrl/⌘ + ,", "Sozlamalar"], ["→ / ← / Probel", "Taqdimotda slayd almashtirish"],
+      ["/rasm …", "Chatda rasm yasash"], ["/video …", "Video studiyasini ochish"], ["/slayd …", "Prezentatsiya"], ["/assignment …", "Assignment"]];
+    body.append(H("Klaviatura tugmalari"), h("div", { class: "tbl-wrap" }, h("table", { class: "tbl" }, h("tbody", {}, K.map(([k, d]) => h("tr", {}, h("td", { style: { width: "200px" } }, h("span", { class: "kbd" }, k)), h("td", {}, d)))))));
+  }
+}
+
+// ------------------------------------------------ To'lov so'rovi
+async function buy(pk) {
+  const info = String(state.appSettings.payment_info ?? "");
+  let file = null;
+  const fileIn = h("input", { type: "file", accept: "image/*,application/pdf", onchange: (e) => (file = e.target.files[0]) });
+  const note = h("input", { class: "input", placeholder: "Izoh (ixtiyoriy): karta oxirgi 4 raqami, vaqt…" });
+  const send = h("button", { class: "btn primary", type: "button" }, "So‘rov yuborish");
+  const m = modal(pk.title, h("div", { class: "col" },
+    h("div", { class: "kpi" }, h("span", {}, "To‘lov summasi"), h("b", {}, som(pk.amount_uzs))),
+    h("div", { class: "notice", style: { whiteSpace: "pre-wrap" } }, info),
+    h("label", { class: "field" }, "Chek (skrinshot)", fileIn), note,
+    h("small", { class: "muted" }, "Admin chekni tekshirib tasdiqlaydi — kreditlar avtomatik qo‘shiladi. Odatda 5–30 daqiqa.")), [send]);
+  send.onclick = async () => {
+    if (!file) return toast("Chek rasmini yuklang", "bad");
+    send.disabled = true;
+    const path = `${state.user.id}/receipts/${Date.now()}.${file.name.split(".").pop()}`;
+    const up = await sb.storage.from("media").upload(path, file, { contentType: file.type });
+    if (up.error) { send.disabled = false; return toast(up.error.message, "bad"); }
+    const { error } = await sb.from("payment_requests").insert({ user_id: state.user.id, package_id: pk.id, title: pk.title, amount_uzs: pk.amount_uzs, credits: pk.credits, plan: pk.plan ?? null, plan_days: pk.plan_days ?? null, method: "karta", receipt_url: sb.storage.from("media").getPublicUrl(path).data.publicUrl, note: note.value });
+    if (error) { send.disabled = false; return toast(error.message, "bad"); }
+    m.close(); toast("So‘rov yuborildi! Tasdiqlangach xabar beramiz."); settingsView("billing");
+  };
+}
+
+// ------------------------------------------------ Ovoz klonlash yozuvchisi
+const CLONE_TEXT = "Assalomu alaykum! Men bugun o‘z ovozimni yozib olyapman. Bu matnni sekin va aniq o‘qiyman, shunda sun’iy intellekt ovozimni yaxshi o‘rganadi. Rahmat va omad!";
+function cloneRecorder() {
+  const rec = new Recorder();
+  let blob = null, timer = null, sec = 0;
+  const name = h("input", { class: "input", placeholder: "Ovoz nomi: masalan, Mening ovozim", style: { maxWidth: "300px" } });
+  const time = h("b", { class: "mono" }, "0:00");
+  const preview = h("div", {});
+  const recBtn = h("button", { class: "btn", type: "button" }, icon("mic"), "Yozishni boshlash");
+  const saveBtn = h("button", { class: "btn primary", type: "button", disabled: true }, "Saqlash");
+  recBtn.onclick = async () => {
+    if (rec.rec?.state === "recording") {
+      blob = await rec.stop(); clearInterval(timer);
+      recBtn.replaceChildren(icon("mic"), "Qayta yozish"); recBtn.classList.remove("danger");
+      preview.replaceChildren(h("audio", { src: URL.createObjectURL(blob), controls: true }));
+      saveBtn.disabled = sec < 5;
+      if (sec < 5) toast("Kamida 6–15 soniya yozing", "bad");
+      return;
+    }
+    try { await rec.start(); } catch { return toast("Mikrofonga ruxsat bering", "bad"); }
+    sec = 0; time.textContent = "0:00";
+    timer = setInterval(() => { sec++; time.textContent = `0:${String(sec).padStart(2, "0")}`; if (sec >= 25) recBtn.click(); }, 1000);
+    recBtn.replaceChildren(icon("stop"), "To‘xtatish"); recBtn.classList.add("danger");
+  };
+  saveBtn.onclick = async () => {
+    if (!blob) return;
+    saveBtn.disabled = true;
+    const ext = blob.type.includes("mp4") ? "m4a" : "webm";
+    const path = `${state.user.id}/voices/${Date.now()}.${ext}`;
+    const up = await sb.storage.from("media").upload(path, blob, { contentType: blob.type });
+    if (up.error) { saveBtn.disabled = false; return toast(up.error.message, "bad"); }
+    const { data, error } = await sb.from("voices").insert({ user_id: state.user.id, name: name.value.trim() || "Mening ovozim", audio_url: sb.storage.from("media").getPublicUrl(path).data.publicUrl, ref_text: CLONE_TEXT }).select("id").single();
+    if (error) { saveBtn.disabled = false; return toast(error.message, "bad"); }
+    await saveSettings({ voice: "clone:" + data.id });
+    toast("Ovoz saqlandi va tanlandi!"); settingsView("voice");
+  };
+  return h("div", { class: "card col" },
+    h("small", { class: "muted" }, "Quyidagi matnni tinch joyda, tabiiy ovozda o‘qing (10–20 soniya):"),
+    h("blockquote", { class: "clone-text" }, CLONE_TEXT),
+    h("div", { class: "row" }, recBtn, time, h("span", { class: "spacer" }), name, saveBtn), preview);
 }
