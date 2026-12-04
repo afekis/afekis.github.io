@@ -56,11 +56,28 @@ afeks-design/
    | `TELEGRAM_BOT_TOKEN` | @BotFather |
    | `CF_WORKER_KEY` | (ixtiyoriy) Cloudflare Worker’dagi `API_KEY` |
 
+   Yoki (Secrets oynasi ishlamasa) **Vault** orqali SQL Editor'da: `select vault.create_secret('<qiymat>', 'GROQ_API_KEY', 'AFEKS Design API kaliti');` — server avval Secrets'ni, keyin Vault'ni o'qiydi.
+
 5. `assets/config.js` ga `SUPABASE_URL` va **anon/publishable** kalitni yozing.
 6. **Google bilan kirish:** Supabase → Authentication → Providers → Google’ni yoqing (Google Cloud’dan OAuth Client ID/Secret). Authentication → URL Configuration → Site URL va Redirect URLs’ga `https://afekis.github.io/afeks-design/` qo‘shing.
 7. **Telegram bilan kirish:** @BotFather → `/setdomain` → botni tanlang → `afekis.github.io`.
 8. **Colab video server:** Admin → Sozlamalar → Colab URL. Server `POST /generate` `{prompt, image_url, duration}` qabul qilib, `video/mp4` yoki `{"url": "..."}` / `{"video_base64": "..."}` qaytarishi kerak.
 9. **Cloudflare FLUX Worker:** Worker’ni deploy qilib, URL’ni Admin → Sozlamalar’ga qo‘ying.
+
+## Sinov natijalari (2026-12-04)
+
+| Provayder | Holat |
+|---|---|
+| Groq `openai/gpt-oss-120b`, `qwen/qwen3.8-27b`, Whisper | ✅ ishlaydi |
+| Gemini `gemini-3.5-flash`, `gemini-3.5-flash-lite` | ✅ ishlaydi |
+| Gemini `gemini-3.1-pro-preview` | ❌ bepul kvota yo‘q (429) |
+| OpenRouter `openrouter/auto` | ✅ ishlaydi (kalit limiti 100 $) |
+| Pollinations matn + `flux` rasm | ✅ ishlaydi |
+| Hugging Face FLUX.1-schnell | ❌ hf-inference’da o‘chirilgan (410) |
+| SambaNova | ❌ to‘lov usuli talab qilinadi |
+| Mistral | ❌ obuna talab qilinadi |
+| Telegram bot `@afeks_Authentication_bot` | ✅ token to‘g‘ri |
+| Colab (loca.lt) | ❌ tunnel o‘chiq (503) |
 
 ## Kamchiliklar va cheklovlar (ochiq ro‘yxat)
 

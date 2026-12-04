@@ -351,3 +351,14 @@ insert into public.profiles (id, email, full_name)
 select u.id, u.email, coalesce(u.raw_user_meta_data->>'full_name', split_part(u.email,'@',1)) from auth.users u
 on conflict (id) do nothing;
 update public.profiles set role = 'admin' where lower(email) in (select lower(email) from public.admin_emails);
+
+-- ===================== VAULT (API kalitlar) =====================
+-- Kalitlarni SQL Editor'da qo'shing (kodga YOZMANG):
+--   select vault.create_secret('<qiymat>', 'GROQ_API_KEY', 'AFEKS Design API kaliti');
+create or replace function public.afeks_get_secrets() returns json
+language sql security definer set search_path = public, vault as $$
+  select coalesce(json_object_agg(name, decrypted_secret), '{}'::json) from vault.decrypted_secrets
+  where name in ('OPENROUTER_API_KEY','HF_TOKEN','GROQ_API_KEY','GEMINI_API_KEY','MISTRAL_API_KEY','SAMBANOVA_API_KEY','POLLINATIONS_API_KEY','TELEGRAM_BOT_TOKEN','CF_WORKER_KEY');
+$$;
+revoke all on function public.afeks_get_secrets() from public, anon, authenticated;
+grant execute on function public.afeks_get_secrets() to service_role;

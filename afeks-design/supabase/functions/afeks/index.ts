@@ -7,7 +7,16 @@ import { createClient, type SupabaseClient } from "npm:@supabase/supabase-js@2";
 const SB_URL = Deno.env.get("SUPABASE_URL")!;
 const SERVICE = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
 const db: SupabaseClient = createClient(SB_URL, SERVICE, { auth: { persistSession: false } });
-const env = (k: string) => (Deno.env.get(k) ?? "").trim();
+// Kalitlar: avval Edge Function Secrets, bo'lmasa Supabase Vault (faqat service_role o'qiy oladi)
+let VAULT: Record<string, string> = {};
+let vaultAt = 0;
+async function loadSecrets() {
+  if (Date.now() - vaultAt < 60_000) return;
+  const { data } = await db.rpc("afeks_get_secrets");
+  if (data && typeof data === "object") VAULT = data as Record<string, string>;
+  vaultAt = Date.now();
+}
+const env = (k: string) => (Deno.env.get(k) || VAULT[k] || "").trim();
 
 const CORS = {
   "Access-Control-Allow-Origin": "*",
@@ -247,7 +256,7 @@ async function routeChat(req: Request, uid: string) {
         const r = await completeChain(fast, [
           { role: "system", content: "Siz rejalovchi modelsiz. Foydalanuvchi savoliga javob berish uchun 3-7 bandlik qisqa reja, e'tibor beriladigan nozik joylar va tekshirilishi kerak bo'lgan faktlarni yozing. Javobning o'zini yozmang." },
           history[history.length - 1],
-        ], { max_tokens: 500, temperature: 0.3, timeout: 12_000 }, uid);
+        ], { max_tokens: 1500, temperature: 0.3, timeout: 15_000 }, uid);
         planner = [{ role: "system", content: "Yordamchi model tuzgan reja (foydalanuvchiga ko'rsatmang, faqat yo'l-yo'riq):\n" + r.content }];
       }
     } catch { /* reja bo'lmasa ham davom etamiz */ }
@@ -277,7 +286,7 @@ async function enhancePrompt(prompt: string, uid: string, kind: "image" | "video
     const r = await completeChain(fast, [
       { role: "system", content: `You turn a user's ${kind} request (any language, often Uzbek) into one detailed English ${kind} prompt: subject, composition, lighting, style, camera${kind === "video" ? ", motion" : ""}. Keep any text the user wants in the image in quotes, in its original language. Output only the prompt, max 90 words.` },
       { role: "user", content: prompt },
-    ], { max_tokens: 220, temperature: 0.5, timeout: 9_000 }, uid);
+    ], { max_tokens: 1200, temperature: 0.5, timeout: 12_000 }, uid);
     return r.content.trim().replace(/^"|"$/g, "") || prompt;
   } catch { return prompt; }
 }
@@ -615,7 +624,7 @@ async function routeHealth(uid: string) {
         const t0 = Date.now();
         if (!hasKey(st.provider)) return { ...st, ok: false, error: "Kalit qo'shilmagan" };
         try {
-          await completeOnce(st, [{ role: "user", content: "Faqat OK deb javob bering." }], { max_tokens: 5, timeout: 20_000 });
+          await completeOnce(st, [{ role: "user", content: "Faqat OK deb javob bering." }], { max_tokens: 400, timeout: 30_000 });
           return { ...st, ok: true, ms: Date.now() - t0 };
         } catch (e) { return { ...st, ok: false, ms: Date.now() - t0, error: errText(e).slice(0, 200) }; }
       })());
@@ -671,6 +680,7 @@ Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
   const route = new URL(req.url).pathname.split("/").filter(Boolean).pop() ?? "";
   try {
+    await loadSecrets();
     if (route === "telegram-auth") return await routeTelegramAuth(req);
     if (route === "ping") return json({ ok: true, name: "AFEKS Design API" });
     const user = await getUser(req);
