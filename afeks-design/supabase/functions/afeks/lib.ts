@@ -1,0 +1,138 @@
+// AFEKS Design — umumiy server yordamchilari
+import { createClient, type SupabaseClient } from "npm:@supabase/supabase-js@2";
+
+export const SB_URL = Deno.env.get("SUPABASE_URL")!;
+const SERVICE = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+export const db: SupabaseClient = createClient(SB_URL, SERVICE, { auth: { persistSession: false } });
+
+// Kalitlar: Edge Function Secrets, bo'lmasa Supabase Vault (faqat service_role o'qiydi)
+let VAULT: Record<string, string> = {};
+let vaultAt = 0;
+export async function loadSecrets() {
+  if (Date.now() - vaultAt < 60_000) return;
+  const { data } = await db.rpc("afeks_get_secrets");
+  if (data && typeof data === "object") VAULT = data as Record<string, string>;
+  vaultAt = Date.now();
+}
+export const env = (k: string) => (Deno.env.get(k) || VAULT[k] || "").trim();
+
+export const CORS = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, x-selftest",
+  "Access-Control-Allow-Methods": "POST, GET, OPTIONS",
+};
+export const json = (data: unknown, status = 200) =>
+  new Response(JSON.stringify(data), { status, headers: { ...CORS, "Content-Type": "application/json" } });
+
+export type Step = { provider: string; model: string };
+export const OPENAI_COMPAT: Record<string, { base: string; key: string; headers?: Record<string, string> }> = {
+  groq: { base: "https://api.groq.com/openai/v1", key: "GROQ_API_KEY" },
+  gemini: { base: "https://generativelanguage.googleapis.com/v1beta/openai", key: "GEMINI_API_KEY" },
+  sambanova: { base: "https://api.sambanova.ai/v1", key: "SAMBANOVA_API_KEY" },
+  mistral: { base: "https://api.mistral.ai/v1", key: "MISTRAL_API_KEY" },
+  openrouter: {
+    base: "https://openrouter.ai/api/v1", key: "OPENROUTER_API_KEY",
+    headers: { "HTTP-Referer": "https://afekis.github.io/afeks-design/", "X-Title": "AFEKS Design" },
+  },
+  pollinations: { base: "https://gen.pollinations.ai/v1", key: "POLLINATIONS_API_KEY" },
+};
+export const LAST_RESORT: Step = { provider: "pollinations", model: "openai" };
+
+export function hasKey(provider: string) {
+  if (["colab", "cloudflare", "web"].includes(provider)) return true;
+  const p = OPENAI_COMPAT[provider];
+  if (p) return !!env(p.key);
+  if (provider === "huggingface") return !!env("HF_TOKEN");
+  return false;
+}
+
+const settingsCache: { at: number; data: Record<string, any> } = { at: 0, data: {} };
+export async function settings(): Promise<Record<string, any>> {
+  if (Date.now() - settingsCache.at < 30_000) return settingsCache.data;
+  const { data } = await db.from("app_settings").select("key,value");
+  const out: Record<string, any> = {};
+  for (const r of data ?? []) out[r.key] = r.value;
+  settingsCache.at = Date.now();
+  settingsCache.data = out;
+  return out;
+}
+export async function chain(name: string): Promise<Step[]> {
+  const s = await settings();
+  return (s.models?.[name] ?? []).filter((x: Step) => hasKey(x.provider));
+}
+export async function cost(name: string): Promise<number> {
+  const s = await settings();
+  return Number(s.costs?.[name] ?? 0);
+}
+
+export const MODEL_NAMES: Record<string, string> = { "afeks-2.5": "AFEKS 2.5", "afeks-3.1-pro": "AFEKS 3.1 Pro", "afeks-3.5-pro": "AFEKS 3.5 Pro" };
+const PLAN_RANK: Record<string, number> = { free: 0, pro: 1, ultra: 2, business: 2 };
+const MODEL_MIN: Record<string, number> = { "afeks-2.5": 0, "afeks-3.1-pro": 1, "afeks-3.5-pro": 2 };
+export function modelAllowed(model: string, plan: string, role: string) {
+  if (role === "admin") return true;
+  return (PLAN_RANK[plan] ?? 0) >= (MODEL_MIN[model] ?? 0);
+}
+export const normModel = (m: string) => (m in MODEL_NAMES ? m : "afeks-2.5");
+
+export async function getUser(req: Request) {
+  const token = (req.headers.get("Authorization") ?? "").replace(/^Bearer\s+/i, "");
+  if (!token) return null;
+  const { data } = await db.auth.getUser(token);
+  return data.user ?? null;
+}
+export async function profile(uid: string) {
+  const { data } = await db.from("profiles").select("role,plan,plan_expires_at,credits,settings").eq("id", uid).single();
+  return data ?? { role: "user", plan: "free", credits: 0, settings: {} };
+}
+
+export async function spend(uid: string, kind: string, c: number) {
+  const { data, error } = await db.rpc("afeks_spend", { p_user: uid, p_kind: kind, p_cost: c });
+  if (error) return { ok: false, error: error.message } as any;
+  return data as { ok: boolean; error?: string; code?: string; plan?: string; credits?: number };
+}
+export async function refund(uid: string, c: number) {
+  if (c > 0) await db.rpc("afeks_refund", { p_user: uid, p_cost: c });
+}
+
+export async function logGen(g: {
+  user_id?: string | null; kind: string; provider?: string; model?: string; status: "ok" | "error";
+  prompt?: string; result_url?: string; error?: string; credits?: number; duration_ms?: number;
+}): Promise<string | null> {
+  const { data } = await db.from("generations").insert({ ...g, prompt: g.prompt?.slice(0, 2000), error: g.error?.slice(0, 2000) }).select("id").single();
+  if (g.status === "error") {
+    const title = `${g.provider ?? "?"} / ${g.model ?? "?"}: ${g.kind} xatosi`;
+    const since = new Date(Date.now() - 3600_000).toISOString();
+    const { count } = await db.from("issues").select("id", { count: "exact", head: true }).eq("title", title).eq("resolved", false).gte("created_at", since);
+    if (!count) await db.from("issues").insert({ level: "error", source: g.provider, title, details: g.error?.slice(0, 2000), user_id: g.user_id ?? null });
+  }
+  return data?.id ?? null;
+}
+
+export function withTimeout(ms: number) {
+  const c = new AbortController();
+  const t = setTimeout(() => c.abort(new Error(`timeout ${ms}ms`)), ms);
+  return { signal: c.signal, done: () => clearTimeout(t) };
+}
+export const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+export async function uploadMedia(uid: string, bytes: Uint8Array, contentType: string, ext: string, folder = "") {
+  const path = `${uid}/${folder ? folder + "/" : ""}${Date.now()}-${crypto.randomUUID().slice(0, 8)}.${ext}`;
+  const { error } = await db.storage.from("media").upload(path, bytes, { contentType, upsert: false });
+  if (error) throw new Error("Storage: " + error.message);
+  return db.storage.from("media").getPublicUrl(path).data.publicUrl;
+}
+export function b64ToBytes(b64: string) {
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+export function bytesToB64(bytes: Uint8Array) {
+  let s = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(s);
+}
+export async function sha256(s: string) {
+  const d = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s)));
+  return [...d].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
