@@ -172,6 +172,7 @@ async function makeImageWith(uid: string, step: any, prompt: string, aspect: str
 async function makeImage(uid: string | null, prompt: string, aspect: string, kind = "image", only?: any[]): Promise<{ url: string; provider: string; model: string; id: string | null }> {
   const [w, h] = SIZES[aspect] ?? SIZES["1:1"];
   const s = await settings();
+  const errs: string[] = [];
   for (const step of only ?? await chain("image")) {
     const t0 = Date.now();
     const t = withTimeout(70_000);
@@ -208,6 +209,16 @@ async function makeImage(uid: string | null, prompt: string, aspect: string, kin
         if (!r.ok) throw new Error(`huggingface ${r.status}: ${(await r.text()).slice(0, 200)}`);
         type = r.headers.get("content-type") ?? type;
         bytes = new Uint8Array(await r.arrayBuffer());
+      } else if (step.provider === "gemini-image") {
+        const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${step.model}:generateContent`, { method: "POST", signal: t.signal,
+          headers: { "Content-Type": "application/json", "x-goog-api-key": env("GEMINI_API_KEY") },
+          body: JSON.stringify({ contents: [{ parts: [{ text: `Generate one image, aspect ratio ${aspect}, no text or watermark: ${prompt}` }] }], generationConfig: { responseModalities: ["IMAGE", "TEXT"], imageConfig: { aspectRatio: aspect } } }) });
+        if (!r.ok) throw new Error(`gemini-image ${r.status}: ${(await r.text()).slice(0, 200)}`);
+        const d = await r.json();
+        const part = (d.candidates?.[0]?.content?.parts ?? []).find((x: any) => x.inlineData?.data);
+        if (!part) throw new Error("gemini-image: rasm qaytmadi");
+        type = part.inlineData.mimeType ?? "image/png";
+        bytes = b64ToBytes(part.inlineData.data);
       } else if (step.provider === "openrouter") {
         const r = await completeOnce(step, [{ role: "user", content: `Generate an image (${aspect}): ${prompt}` }], { timeout: 90_000, max_tokens: 1024, extra: { modalities: ["image", "text"], image_config: { aspect_ratio: aspect } } });
         const dataUrl: string | undefined = r.msg.images?.[0]?.image_url?.url;
@@ -221,10 +232,14 @@ async function makeImage(uid: string | null, prompt: string, aspect: string, kin
       const id = await logGen({ user_id: uid, kind, provider: step.provider, model: step.model, status: "ok", prompt, result_url: url, duration_ms: Date.now() - t0 });
       return { url, provider: step.provider, model: step.model, id };
     } catch (e) {
+      errs.push(`${step.provider}: ${errText(e).slice(0, 160)}`);
       await logGen({ user_id: uid, kind, provider: step.provider, model: step.model, status: "error", prompt, error: errText(e), duration_ms: Date.now() - t0 });
     } finally { t.done(); }
   }
-  throw new Error("Rasm yaratilmadi. Bir ozdan keyin qayta urining.");
+  const quota = errs.length > 0 && errs.every((x) => /402|429|quota|kvota|balance|navbati band/i.test(x));
+  throw Object.assign(new Error(quota
+    ? "Bugungi bepul rasm kvotasi tugagan (barcha rasm xizmatlari band). Bir necha soatdan keyin urinib ko‘ring yoki o‘z rasmingizni yuklang."
+    : "Rasm yaratilmadi. Bir ozdan keyin qayta urining."), { detail: errs, code: quota ? "provider_quota" : "provider_error" });
 }
 
 async function routeImage(req: Request, uid: string) {
@@ -336,7 +351,7 @@ async function routeMotionScript(req: Request, uid: string) {
     const r = await completeChain(await chain("fast"), [
       { role: "system", content: `Siz motion-dizayner va reklama ssenariy muallifisiz. Qisqa video uchun ${scenes} ta sahna yozing. Faqat JSON:
 ${textMode
-  ? `{"title":"...","theme":{"bg":"#hex (to'q)","fg":"#hex","accent":"#hex (yorqin)"},"scenes":[{"visual":"kinetic|counter|list|quote|split-words|logo|wave","title":"2-6 so'zli kuchli sarlavha","text":"1 qisqa gap yoki ro'yxat uchun 3 band '·' bilan","number":"faqat counter uchun: masalan 87%","narration":"diktor matni 1-2 gap","duration":4}]}
+  ? `{"title":"...","theme":{"bg":"#hex (to'q)","fg":"#hex","accent":"#hex (yorqin)"},"scenes":[{"visual":"kinetic|counter|list|quote|split-words|logo|wave|chart","title":"2-6 so'zli kuchli sarlavha","text":"1 qisqa gap yoki ro'yxat uchun 3 band '·' bilan","number":"faqat counter uchun: masalan 87%","chart":"faqat chart uchun va faqat foydalanuvchi bergan yoki aniq ma'lum raqamlar bo'lsa: {\\"type\\":\\"bar|line|pie\\",\\"labels\\":[\\"...\\"],\\"values\\":[1,2]}","narration":"diktor matni 1-2 gap","duration":4}]}
 Bu RASMSIZ, faqat matn va grafik animatsiyali (HTML/kinetik tipografiya, Claude motion uslubida) video. Har sahnada visual turini almashtirib turing.`
   : `{"title":"...","theme":{"bg":"#hex","fg":"#hex","accent":"#hex"},"scenes":[{"title":"katta qisqa sarlavha (2-6 so'z)","text":"1 qisqa gap","narration":"diktor matni 1-2 gap","image_prompt":"English cinematic photo prompt for this scene, no text","animation":"zoom-in|zoom-out|pan-left|pan-right|slide-up|split|kinetic","duration":4}]}`}
 Til: ${body.language ?? "o'zbek (lotin)"}. Format: ${body.aspect ?? "16:9"}. Uslub: ${body.style ?? "zamonaviy, dinamik"}. Birinchi sahna — kuchli ochilish, oxirgisi — chaqiriq (CTA).
@@ -605,6 +620,83 @@ async function routeVideoShot(req: Request, uid: string) {
     const quota = /quota|ZeroGPU|GPU task aborted|exceeded/i.test(errText(e));
     return json({ error: quota ? "Video GPU serverining kunlik bepul kvotasi tugadi yoki band. Shu kadrni keyinroq qayta yaratish mumkin — ish saqlangan." : "Video kadrini yaratish bosqichida xato. Shu kadrni qayta yaratishingiz mumkin — ish saqlangan.", stage: "render", retry: true, shot: i }, 502);
   }
+}
+
+// ---------------------------------------------------------------- Motion render serveri (Remotion · Blender · Python)
+// Ssenariy limiti motion-script bosqichida yechilgan; bu yerda faqat navbat va texnik cheklov.
+async function renderServer() {
+  const s = await settings();
+  const base = String(s.render_url ?? "").trim().replace(/\/$/, "");
+  if (!base || !env("RENDER_KEY")) return null;
+  return { base, headers: { "X-Render-Key": env("RENDER_KEY")!, "Content-Type": "application/json", "bypass-tunnel-reminder": "true" } };
+}
+
+async function routeRenderHealth() {
+  const rs = await renderServer();
+  if (!rs) return json({ ok: false, engines: [], reason: "server ulanmagan" });
+  try {
+    const r = await fetch(`${rs.base}/health`, { headers: rs.headers, signal: AbortSignal.timeout(8000) });
+    if (!r.ok) return json({ ok: false, engines: [], reason: `server ${r.status}` });
+    const d = await r.json();
+    return json({ ok: true, engines: d.engines ?? [], queue: d.queue ?? 0 });
+  } catch { return json({ ok: false, engines: [], reason: "server javob bermadi" }); }
+}
+
+async function routeRenderStart(req: Request, uid: string) {
+  const body = await req.json();
+  const engine = String(body.engine ?? "");
+  if (!["remotion", "blender", "python"].includes(engine)) return json({ error: "Dvigatel noto'g'ri" }, 400);
+  const rs = await renderServer();
+  if (!rs) return json({ error: "Render serveri hozir ulanmagan. Brauzerdagi render bilan davom eting.", code: "no_server" }, 503);
+  const since = new Date(Date.now() - 6 * 3600_000).toISOString();
+  const { count: active } = await db.from("jobs").select("id", { count: "exact", head: true }).eq("user_id", uid).eq("kind", "motion_render").in("status", ["queued", "generating"]).gte("created_at", since);
+  if ((active ?? 0) >= 1) return json({ error: "Sizda tayyorlanayotgan render bor. U tugagach yangisini boshlang.", code: "busy" }, 429);
+  const { count: recent } = await db.from("jobs").select("id", { count: "exact", head: true }).eq("user_id", uid).eq("kind", "motion_render").gte("created_at", since);
+  if ((recent ?? 0) >= 12) return json({ error: "6 soat ichida 12 ta render qilish mumkin. Keyinroq urinib ko'ring.", code: "limit_h6" }, 429);
+  const spec = body.spec ?? {};
+  const audio = String(spec.audio_url ?? "");
+  if (audio && !audio.startsWith(env("SUPABASE_URL") ?? "https://")) spec.audio_url = null;
+  const total = (spec.scenes ?? []).reduce((a: number, x: any) => a + Math.max(1, Number(x.duration) || 3), 0);
+  try {
+    const r = await fetch(`${rs.base}/render`, { method: "POST", headers: rs.headers, body: JSON.stringify({ engine, spec }), signal: AbortSignal.timeout(20000) });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) return json({ error: `Render serveri: ${d.detail ?? r.status}`, stage: "render" }, 502);
+    const { data: job } = await db.from("jobs").insert({ user_id: uid, kind: "motion_render", status: "queued", stage: engine, total_units: Math.round(total), data: { engine, remote_id: d.id, title: spec.title ?? "" } }).select("id").single();
+    return json({ job_id: job?.id, position: d.position ?? 1 });
+  } catch (e) { return json({ error: "Render serveriga ulanib bo'lmadi: " + errText(e).slice(0, 120), stage: "render" }, 502); }
+}
+
+async function routeRenderStatus(req: Request, uid: string) {
+  const body = await req.json();
+  const { data: job } = await db.from("jobs").select("*").eq("id", body.job_id).eq("user_id", uid).single();
+  if (!job) return json({ error: "Ish topilmadi" }, 404);
+  if (job.status === "done") return json({ status: "done", progress: 1, url: job.data.final_url });
+  if (job.status === "error") return json({ status: "error", error: job.data.error ?? "Render xatosi" });
+  const rs = await renderServer();
+  if (!rs) return json({ status: "error", error: "Render serveri uzildi" });
+  try {
+    const r = await fetch(`${rs.base}/status/${job.data.remote_id}`, { headers: rs.headers, signal: AbortSignal.timeout(10000) });
+    if (r.status === 404) {
+      await db.from("jobs").update({ status: "error", data: { ...job.data, error: "Server qayta ishga tushgan — ish yo'qoldi" } }).eq("id", job.id);
+      return json({ status: "error", error: "Render serveri qayta ishga tushgan, ish yo'qoldi. Qayta boshlang." });
+    }
+    const st = await r.json();
+    if (st.status === "error") {
+      await db.from("jobs").update({ status: "error", data: { ...job.data, error: String(st.error ?? "").slice(0, 400) } }).eq("id", job.id);
+      return json({ status: "error", error: "Render bosqichida xato. Boshqa dvigatelni tanlab ko'ring." });
+    }
+    if (st.status !== "done") {
+      await db.from("jobs").update({ status: st.status === "queued" ? "queued" : "generating", done_units: Math.round(Number(st.progress ?? 0) * Number(job.total_units)), updated_at: new Date().toISOString() }).eq("id", job.id);
+      return json({ status: st.status, progress: st.progress ?? 0, position: st.position ?? 0 });
+    }
+    const f = await fetch(`${rs.base}/file/${job.data.remote_id}`, { headers: rs.headers, signal: AbortSignal.timeout(120000) });
+    if (!f.ok) throw new Error("fayl " + f.status);
+    const bytes = new Uint8Array(await f.arrayBuffer());
+    const url = await uploadMedia(uid, bytes, "video/mp4", "mp4", "videos");
+    await db.from("jobs").update({ status: "done", stage: "done", done_units: job.total_units, data: { ...job.data, final_url: url } }).eq("id", job.id);
+    await logGen({ user_id: uid, kind: "motion", status: "ok", provider: "render-" + job.data.engine, model: job.data.engine, prompt: job.data.title ?? "", result_url: url });
+    return json({ status: "done", progress: 1, url });
+  } catch (e) { return json({ status: "generating", progress: 0, warn: errText(e).slice(0, 120) }); }
 }
 
 /** 3-bosqich: montaj tugadi yoki bekor qilindi — faqat yetkazilgan soniyalar limitdan yechiladi. */
@@ -934,7 +1026,7 @@ Deno.serve(async (req) => {
           try {
             const r = await makeImageWith(adm!.id, step, b.prompt ?? "watercolor painting of a teapot on a Samarkand rug", "1:1");
             out.push({ step, ok: true, url: r, ms: Date.now() - t0 });
-          } catch (e) { out.push({ step, ok: false, error: errText(e).slice(0, 300), ms: Date.now() - t0 }); }
+          } catch (e) { out.push({ step, ok: false, error: errText(e).slice(0, 300), detail: (e as any).detail, ms: Date.now() - t0 }); }
         }
         return json(out);
       }
@@ -959,6 +1051,9 @@ Deno.serve(async (req) => {
       case "slides-stream": return await routeSlidesStream(req, user.id);
       case "motion-script": return await routeMotionScript(req, user.id);
       case "video-plan": return await routeVideoPlan(req, user.id);
+      case "render-health": return await routeRenderHealth();
+      case "render-start": return await routeRenderStart(req, user.id);
+      case "render-status": return await routeRenderStatus(req, user.id);
       case "video-shot": return await routeVideoShot(req, user.id);
       case "video-finish": return await routeVideoFinish(req, user.id);
       case "research-sources": return await routeResearchSources(req, user.id);

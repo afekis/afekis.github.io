@@ -1,7 +1,7 @@
 // Video — 1) Motion video (kod orqali: AI ssenariy + AI rasmlar + ovoz + animatsiya), 2) AI generativ video
 import { h, icon, state, sb, toast, api, ago, VOICES, myUsage, usageOf, leftOf, planOf, fmtLocal } from "./core.js";
 import { shell, needCredits } from "./shell.js";
-import { renderMotion } from "./motion.js";
+import { renderMotion, narrationTrack } from "./motion.js";
 
 /** Radio semantikasi bilan segment tanlov (B18): klaviatura ← → bilan ham ishlaydi. */
 function radios(label, options, value, onChange) {
@@ -148,7 +148,7 @@ function storyboard(root, script, opts) {
   };
   const queue = [];
   const textMode = opts.mode === "text";
-  const VIS = [["kinetic", "Kinetik so‘zlar"], ["split-words", "Rangli so‘zlar"], ["counter", "Raqam sanagich"], ["list", "Ro‘yxat"], ["quote", "Iqtibos"], ["logo", "Brend"], ["wave", "To‘lqin"]];
+  const VIS = [["kinetic", "Kinetik so‘zlar"], ["chart", "Diagramma"], ["split-words", "Rangli so‘zlar"], ["counter", "Raqam sanagich"], ["list", "Ro‘yxat"], ["quote", "Iqtibos"], ["logo", "Brend"], ["wave", "To‘lqin"]];
   if (textMode) {
     scenes.forEach((s, i) => {
       s.visual = VIS.some(([v]) => v === s.visual) ? s.visual : VIS[i % VIS.length][0];
@@ -184,15 +184,67 @@ function storyboard(root, script, opts) {
     queue.push(() => fetchImg(s, card));
   });
   if (textMode) { renderBtn.disabled = false; }
-  // 3 tadan parallel
-  if (!textMode) (async () => { const run = async () => { while (queue.length) await queue.shift()(); }; await Promise.all([run(), run(), run()]); })();
+  // 2 tadan parallel (bepul GPU navbati band bo‘lib qolmasin)
+  if (!textMode) (async () => { const run = async () => { while (queue.length) await queue.shift()(); }; await Promise.all([run(), run()]); })();
 
   const canvas = h("canvas", { class: "motion-canvas", style: { aspectRatio: asp } });
   const bar = h("i", { style: { width: "0%" } });
   const rstat = h("b", {});
   const result = h("div", { class: "col" });
+  const ENG = [["browser", "Brauzer", "Tez, shu yerning o‘zida"], ["remotion", "Remotion", "React animatsiyalar, silliq matn"], ["blender", "Blender 3D", "Hajmli 3D sarlavhalar, kamera"], ["python", "Python", "Diagramma va infografika"]];
+  let engine = "browser";
+  const engHint = h("small", { class: "muted" });
+  const engSel = h("div", { class: "seg", role: "radiogroup", "aria-label": "Render dvigateli" });
+  const drawEng = (avail) => engSel.replaceChildren(...ENG.map(([v, l, d]) => {
+    const ok = v === "browser" || avail.includes(v);
+    return h("button", { type: "button", role: "radio", "aria-checked": String(engine === v), class: "seg-btn" + (engine === v ? " on" : ""), disabled: !ok, title: ok ? d : "Render serveri ulanmagan",
+      onclick: () => { engine = v; drawEng(avail); engHint.textContent = d; } }, l, ok ? null : h("span", { class: "lock-mini" }, " 🔒"));
+  }));
+  drawEng([]);
+  api("render-health", {}).then((r) => { drawEng(r.engines ?? []); if (!r.ok) engHint.textContent = "Remotion, Blender va Python render serveri hozir ulanmagan — brauzerda yig‘iladi."; }).catch(() => {});
+
+  const serverRender = async () => {
+    const durs = scenes.map((x) => Number(x.duration) > 0 ? Number(x.duration) : Math.max(3, String(x.narration || x.text || x.title || "").split(/\s+/).length / 2.3 + 1.2));
+    const spec = { title: script.title ?? "", aspect: opts.aspect, fps: 30, theme, brand: "AFEKS Design",
+      scenes: scenes.map((x, i) => ({ visual: x.visual, title: x.title, text: x.text, number: x.number, image: x.image, animation: x.animation, chart: x.chart, narration: x.narration, duration: durs[i] })) };
+    if (opts.withVoice) {
+      const nt = await narrationTrack({ scenes: spec.scenes, voice: opts.voice, onProgress: (p, l) => { bar.style.width = Math.round(p * 15) + "%"; rstat.textContent = l; } });
+      if (nt.blob) {
+        const path = `${state.user.id}/narration/${Date.now()}.wav`;
+        const { error } = await sb.storage.from("media").upload(path, nt.blob, { contentType: "audio/wav" });
+        if (!error) spec.audio_url = sb.storage.from("media").getPublicUrl(path).data.publicUrl;
+      }
+      if (nt.missed) toast(`${nt.missed} ta sahnaga diktor ovozi tayyorlanmadi — ular ovozsiz chiqadi.`);
+    }
+    rstat.textContent = "Serverga yuborilmoqda…";
+    const st = await api("render-start", { engine, spec });
+    const name = ENG.find(([v]) => v === engine)[1];
+    for (;;) {
+      await new Promise((r) => setTimeout(r, 4000));
+      const r = await api("render-status", { job_id: st.job_id });
+      if (r.status === "done") return { url: r.url, ext: "mp4", duration: durs.reduce((a, b) => a + b, 0) };
+      if (r.status === "error") throw Object.assign(new Error(r.error || "Render xatosi"), { stage: "render" });
+      const p = Number(r.progress) || 0;
+      bar.style.width = Math.round(15 + p * 85) + "%";
+      rstat.textContent = r.position > 1 ? `${name}: navbatda ${r.position}-o‘rindasiz…` : `${name} render qilmoqda… ${Math.round(p * 100)}%`;
+    }
+  };
+
   renderBtn.onclick = async () => {
     renderBtn.disabled = true;
+    if (engine !== "browser") {
+      result.replaceChildren(h("div", { class: "bar" }, bar), rstat);
+      bar.style.width = "2%";
+      try {
+        const r = await serverRender();
+        const nm = `${(script.title || "afeks-video").replace(/[^\w\s-]/g, "").trim().slice(0, 40) || "afeks-video"}.mp4`;
+        result.replaceChildren(h("video", { src: r.url, controls: true, autoplay: true, playsinline: true, class: "motion-canvas", style: { aspectRatio: asp } }),
+          h("div", { class: "row" }, h("a", { class: "btn primary", href: r.url, download: nm, target: "_blank", rel: "noopener" }, icon("download"), "MP4 yuklab olish"), h("small", { class: "muted" }, `${r.duration.toFixed(1)} soniya · ${opts.aspect} · ${ENG.find(([v]) => v === engine)[1]}`)));
+      } catch (e) {
+        if (["limit_h6", "limit_d7", "plan"].includes(e?.code)) needCredits(e); else result.replaceChildren(h("div", { class: "retry-box" }, h("span", {}, e.message), h("button", { class: "btn", type: "button", onclick: () => renderBtn.click() }, "Qayta urinish"), h("button", { class: "btn ghost", type: "button", onclick: () => { engine = "browser"; drawEng([]); renderBtn.click(); } }, "Brauzerda yig‘ish")));
+      } finally { renderBtn.disabled = false; }
+      return;
+    }
     result.replaceChildren(canvas, h("div", { class: "bar" }, bar), rstat);
     canvas.scrollIntoView({ behavior: "smooth", block: "center" });
     try {
@@ -207,6 +259,7 @@ function storyboard(root, script, opts) {
   root.replaceChildren(
     h("div", { class: "row", style: { margin: "26px 0 12px" } }, h("h2", { class: "sec-title", style: { margin: 0 } }, script.title ?? "Ssenariy"), h("span", { class: "spacer" }),
       h("label", { class: "row", style: { fontSize: "14px" } }, h("span", { class: "switch" }, voiceTog, h("span", {})), "Diktor ovozi"), renderBtn),
+    h("div", { class: "row", style: { gap: "10px", margin: "4px 0 12px", flexWrap: "wrap" } }, h("b", { style: { fontSize: "14px" } }, "Render:"), engSel, engHint),
     status, grid, result);
   upd();
 }

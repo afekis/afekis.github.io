@@ -722,3 +722,5 @@ h2:hover>.sec-redo,.sec-redo:focus-visible{opacity:1}
 .doc-paper.small{padding:28px 30px;font-size:15px}
 @media (max-width:640px){.doc-paper{padding:28px 20px}}
 @media print{.sec-redo,.retry-box,.splash{display:none!important}}
+.seg button:disabled{opacity:.45;cursor:not-allowed}
+.seg button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}

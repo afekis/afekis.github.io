@@ -1,0 +1,3 @@
+Inter font (Inter-Regular.otf, Inter-Bold.otf, Inter-Black.otf)
+Copyright 2016 The Inter Project Authors (https://github.com/rsms/inter)
+Licensed under the SIL Open Font License, Version 1.1 — https://openfontlicense.org

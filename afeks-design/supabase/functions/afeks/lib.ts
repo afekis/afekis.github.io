@@ -42,6 +42,7 @@ export function hasKey(provider: string) {
   if (["colab", "cloudflare", "web"].includes(provider)) return true;
   if (provider === "hf-video") return !!env("HF_TOKEN");
   if (provider === "hf-space") return true;
+  if (provider === "gemini-image") return !!env("GEMINI_API_KEY");
   if (provider === "openrouter-video") return !!env("OPENROUTER_API_KEY");
   const p = OPENAI_COMPAT[provider];
   if (p) return !!env(p.key);

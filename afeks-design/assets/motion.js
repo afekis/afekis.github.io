@@ -107,7 +107,26 @@ export async function renderMotion({ scenes, theme = {}, aspect = "16:9", withVo
     const maxW = W - (portrait ? 110 : 220);
     ctx.font = `800 ${big}px "${font}", Lexend, sans-serif`;
     const v = s.visual;
-    if (v === "counter") {
+    const chart = s.chart && Array.isArray(s.chart.values) && s.chart.values.length ? s.chart : null;
+    if (v === "chart" && chart) {
+      center(s.title ?? "", portrait ? H * 0.16 : H * 0.14, mid * 1.4, fg, 800, ease(t / 0.4));
+      const vals = chart.values.slice(0, 8).map(Number), labels = (chart.labels ?? []).slice(0, vals.length).map(String);
+      const mx = Math.max(...vals, 1), n = vals.length;
+      const cw = Math.min(maxW, 980), ch = H * (portrait ? 0.42 : 0.5), x0 = (W - cw) / 2, y0 = H * (portrait ? 0.72 : 0.8);
+      const bw = cw / n * 0.6;
+      ctx.textAlign = "center";
+      vals.forEach((val, k) => {
+        const g = easeIO(Math.max(0, Math.min(1, (t - 0.3 - k * 0.12) / Math.max(0.6, d * 0.45))));
+        const bh = (val / mx) * ch * g, bx = x0 + (cw / n) * (k + 0.5) - bw / 2;
+        ctx.fillStyle = accent; ctx.globalAlpha = 0.55 + 0.45 * ((k + 1) / n);
+        ctx.fillRect(bx, y0 - bh, bw, bh); ctx.globalAlpha = 1;
+        ctx.fillStyle = fg; ctx.font = `700 ${mid * 0.8}px "${font}", Lexend, sans-serif`;
+        if (g > 0.6) ctx.fillText(String(val), bx + bw / 2, y0 - bh - 12);
+        ctx.fillStyle = fg + "B3"; ctx.font = `500 ${mid * 0.62}px "${font}", Lexend, sans-serif`;
+        ctx.fillText((labels[k] ?? "").slice(0, 14), bx + bw / 2, y0 + mid * 0.9);
+      });
+      ctx.fillStyle = fg + "33"; ctx.fillRect(x0, y0, cw, 2);
+    } else if (v === "counter") {
       const target = String(s.number ?? s.title ?? "");
       const m = target.match(/([\d.,]+)/);
       const n = m ? parseFloat(m[1].replace(",", ".")) : 0;
@@ -262,4 +281,50 @@ export async function renderMotion({ scenes, theme = {}, aspect = "16:9", withVo
   ac.close();
   const blob = new Blob(chunks, { type: mime.split(";")[0] });
   return { blob, url: URL.createObjectURL(blob), ext: mime.includes("mp4") ? "mp4" : "webm", duration: total };
+}
+
+// ---------------------------------------------------------------- Server render uchun diktor yo'lagi (WAV)
+function wavBlob(buf) {
+  const ch = buf.getChannelData(0), n = ch.length, sr = buf.sampleRate;
+  const dv = new DataView(new ArrayBuffer(44 + n * 2));
+  const w = (o, s) => [...s].forEach((c, i) => dv.setUint8(o + i, c.charCodeAt(0)));
+  w(0, "RIFF"); dv.setUint32(4, 36 + n * 2, true); w(8, "WAVE"); w(12, "fmt ");
+  dv.setUint32(16, 16, true); dv.setUint16(20, 1, true); dv.setUint16(22, 1, true);
+  dv.setUint32(24, sr, true); dv.setUint32(28, sr * 2, true); dv.setUint16(32, 2, true); dv.setUint16(34, 16, true);
+  w(36, "data"); dv.setUint32(40, n * 2, true);
+  for (let i = 0; i < n; i++) dv.setInt16(44 + i * 2, Math.max(-1, Math.min(1, ch[i])) * 0x7fff, true);
+  return new Blob([dv], { type: "audio/wav" });
+}
+
+/** Har sahna diktorini o'z vaqtiga joylab, bitta WAV qiladi. Ovoz chiqmagan sahnalar soni ham qaytadi. */
+export async function narrationTrack({ scenes, voice, onProgress = () => {} }) {
+  const ac = new AudioContext();
+  const bufs = [];
+  let missed = 0;
+  for (let i = 0; i < scenes.length; i++) {
+    onProgress(i / scenes.length, `Diktor ovozi: ${i + 1}/${scenes.length}`);
+    const t = scenes[i].narration || scenes[i].text;
+    let b = null;
+    if (t) { try { b = await synthBuffer(ac, speech.clean(t), voice); } catch { b = null; missed++; } }
+    bufs.push(b);
+  }
+  ac.close?.();
+  if (!bufs.some(Boolean)) return { blob: null, missed };
+  const durs = scenes.map((s) => Math.max(1, Number(s.duration) || 3));
+  const total = durs.reduce((a, b) => a + b, 0);
+  const sr = 44100;
+  const off = new OfflineAudioContext(1, Math.ceil(total * sr), sr);
+  let at = 0;
+  bufs.forEach((b, i) => {
+    if (b) {
+      const src = off.createBufferSource();
+      src.buffer = b;
+      src.playbackRate.value = Math.min(1.3, Math.max(1, b.duration / Math.max(0.5, durs[i] - 0.45)));
+      src.connect(off.destination);
+      src.start(at + 0.15);
+      src.stop(at + durs[i] - 0.05);
+    }
+    at += durs[i];
+  });
+  return { blob: wavBlob(await off.startRendering()), missed };
 }
