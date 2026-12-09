@@ -734,7 +734,7 @@ async function routeStudyBuild(req: Request, uid: string) {
     { role: "system", content: `Siz o'quv video rejissyori va metodistsiz. ${studyCtx(d)}
 Quyidagi maqola asosida FAQAT JSON qaytaring:
 {"video":{"title":"...","scenes":[{"type":"intro|concept|formula|flow|cycle|compare|timeline|example|quiz|summary","title":"2-7 so'z","text":"1-2 qisqa gap","items":["2-6 so'zli band"],"formula":"faqat formula sahnasida","left":"compare chap ustun","right":"compare o'ng ustun","pairs":[["chap","o'ng"]],"answer":"faqat quiz: qisqa javob","narration":"diktor matni","duration":8,"source":"[n] faqat maqoladagi manba bo'lsa","broll":"English prompt for a short realistic AI video clip illustrating this scene, no text (faqat intro va example sahnalarida)"}]},
-"curator":{"questions":["chuqur savol 1 (nega/qanday — yodlab emas, tushunib javob beriladigan)","chuqur savol 2 (bog'liqlik yoki qo'llash)"],"explain_task":"mavzuni o'z so'zlaringiz bilan qanday tushuntirish kerakligi haqida 1 gapli topshiriq"},
+"curator":{"questions":["chuqur savol 1 (nega/qanday — yodlab emas, tushunib javob beriladigan)","chuqur savol 2 (bog'liqlik yoki qo'llash)"],"explain_task":"mavzuni o'z so'zlaringiz bilan 3-6 gapda tushuntirish topshirig'i (nimalarni qamrab olish kerakligini ayting)"},
 "test":[{"type":"oddiy","q":"...","options":["A","B","C","D"],"answer":0,"why":"nega to'g'ri, boshqalari nega xato"},{"type":"vaziyatli","q":"real vaziyat tasviri + savol","options":[...],"answer":2,"why":"..."},{"type":"xato_topish","q":"Quyidagi fikr/yechimdagi xatoni toping: ...","options":[...],"answer":1,"why":"..."},{"type":"oddiy|vaziyatli|xato_topish","q":"...","options":[...],"answer":3,"why":"..."}]}
 VIDEO QOIDALARI: umumiy ~${secs} soniya (sahnalar duration yig'indisi), 7-11 sahna; birinchisi intro, oxirgisi summary, o'rtada kamida bitta quiz; murakkab joylarni flow/cycle/compare/formula bilan vizual tushuntiring; jarayon → flow yoki cycle; har sahnaga mos type tanlang.
 DIKTOR MATNI — darsning asosiy qismi: har sahnada 2-4 to'liq gap (15-35 so'z), ekrandagi narsani tushuntiradi, o'quvchiga murojaat qiladi; jami ~${Math.round(secs * 2.2)} so'z. Ravon o'zbekcha, formulani so'z bilan o'qing ("a kvadrat qo'shuv b kvadrat"), qisqartmalar so'z bilan.
@@ -825,8 +825,13 @@ async function routeStudyCurator(req: Request, uid: string) {
     { role: "system", content: `Siz AI kurator-ustozsiz. ${studyCtx(d)}
 O'quvchi javoblarini maqola asosida baholang. FAQAT JSON:
 {"items":[{"score":0-100,"verdict":"to'g'ri|qisman|noto'g'ri","mistakes":["aniq xato"],"correct":"to'g'ri va to'liq javob (2-4 gap)"},{...}],"explain":{"score":0-100,"mistakes":["..."],"missing":["tushuntirishda yetishmagan muhim fikr"]},"reexplain":"xatolar bo'yicha qayta izoh — markdown, 80-200 so'z, o'quvchining aynan xatosiga qaratilgan","topics":{"kuchli":["..."],"zaif":["..."]}}
-Qattiq va adolatli baholang: yodlangan, lekin tushunilmagan javobga yuqori ball bermang; bo'sh yoki mavzudan tashqari javob — 0. Maqolada yo'q faktni to'g'ri deb hisoblamang.` },
-    { role: "user", content: `MAQOLA:\n${art}\n\n1-SAVOL: ${d.curator.questions[0]}\nJAVOB: ${ans[0]}\n\n2-SAVOL: ${d.curator.questions[1]}\nJAVOB: ${ans[1]}\n\nTOPSHIRIQ: ${d.curator.explain_task}\nO'QUVCHI TUSHUNTIRISHI: ${own}` },
+BAHOLASH QOIDALARI:
+- O'quvchi javobi "javob" maydonida berilgan — u bo'sh bo'lmasa, hech qachon "javob berilmagan" demang; uni o'qib, mazmunini baholang.
+- Imlo, apostrof yoki uslub uchun ball kesmang — faqat tushunishni baholang (lotin harflari apostrofsiz yozilgan bo'lishi mumkin: "togri" = "to'g'ri").
+- To'g'ri qismi bo'lsa — qisman ball (30-70) va qaysi qismi to'g'ri ekanini ayting; har bir aniq xatoni alohida ko'rsating (masalan: "qo'shish emas, ayirish kerak").
+- Savolga aloqasiz javob — 0-20. Maqolada yo'q faktni to'g'ri deb hisoblamang.
+- reexplain o'quvchining AYNAN xatolariga qaratilsin, uslubga mos.` },
+    { role: "user", content: JSON.stringify({ maqola: art, savollar: [{ savol: d.curator.questions[0], javob: ans[0] }, { savol: d.curator.questions[1], javob: ans[1] }], topshiriq: d.curator.explain_task, oquvchi_tushuntirishi: own }) },
   ], { json: true, max_tokens: 3500, temperature: 0.3, timeout: 60_000 }, uid, "study");
   let C: any;
   try { C = parseJsonLoose(r.content); } catch { return json({ error: "Kurator javobni baholay olmadi, qayta yuboring.", retry: true }, 502); }
