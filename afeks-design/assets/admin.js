@@ -429,6 +429,7 @@ async function config(b) {
     field("announcement", "E’lon (hammaga yuqorida)", "Bo‘sh — ko‘rinmaydi."),
     field("clone_url", "Ovoz klonlash serveri", "Colab F5-TTS: https://…trycloudflare.com"),
     field("colab_url", "Colab video server", "POST /generate"),
+    field("render_url", "Motion render serveri (Remotion · Blender · Python)", "Colab yoki HF Space: https://…  (kalit: API kalitlarida RENDER_KEY)"),
     field("google_client_id", "Google Client ID", "…apps.googleusercontent.com (secret kerak emas)"),
     field("mail_from", "Email jo‘natuvchi", "Brevo’da tasdiqlangan email"),
     field("cloudflare_worker_url", "Cloudflare FLUX Worker", "https://….workers.dev")));
