@@ -875,7 +875,7 @@ Deno.serve(async (req) => {
       if (route === "research-test") {
         const b = await req.json();
         const rr = await verifiedResearch({ question: b.q, queries: await searchQueries(b.q, adm!.id, 3), lang: "uz", wanted: 10, school: !!b.school, judge: judgeFor(adm!.id) });
-        return json({ checked: rr.checked, rejected: rr.rejected, sources: rr.sources.map((x) => ({ t: x.title.slice(0, 80), u: x.url, k: x.kind })) });
+        return json({ checked: rr.checked, rejected: rr.rejected, sources: rr.sources.map((x) => ({ t: x.title.slice(0, 80), u: x.url, k: x.kind })), debug: rr.debug });
       }
       return json({ error: "?" }, 404);
     }

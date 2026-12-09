@@ -87,7 +87,7 @@ export async function webResearch(queries: string[], lang = "uz", maxSources = 8
 const BAD = /porn|xxx|sex|xvideo|hentai|escort|casino|1xbet|mostbet|melbet|bet365|betting|gambl|slots?\b|dating|onlyfans|torrent|crack|keygen|warez|nsfw|adult/i;
 const SPAMMY = /pinterest\.|facebook\.com|instagram\.com|tiktok\.com|vk\.com\/|ok\.ru|youtube\.com\/shorts|t\.me\/|quora\.com\/profile/i;
 export type Checked = Source & { org?: string; date?: string; kind?: string };
-export type ResearchResult = { sources: Checked[]; checked: number; wanted: number; rejected: number };
+export type ResearchResult = { sources: Checked[]; checked: number; wanted: number; rejected: number; debug?: any };
 /** Nomzodlarni yig'adi, sahifani o'qiydi, AI hakam bilan mavzuga moslik/xavfsizlikni tekshiradi. judge — JSON qaytaruvchi LLM chaqiruvi. */
 export async function verifiedResearch(opts: { question: string; queries: string[]; lang?: string; wanted?: number; school?: boolean; judge: (prompt: string) => Promise<string> }): Promise<ResearchResult> {
   const wanted = opts.wanted ?? 10;
@@ -111,8 +111,9 @@ export async function verifiedResearch(opts: { question: string; queries: string
   if (!readable.length) return { sources: [], checked: 0, wanted, rejected: pool.length };
   // AI hakam: mavzuga aloqadorlik, yoshga moslik, manba turi, takror
   let verdict: any[] = [];
+  let raw = "";
   try {
-    const raw = await opts.judge(`Savol/mavzu: "${opts.question}"
+    raw = await opts.judge(`Savol/mavzu: "${opts.question}"
 ${opts.school ? "Auditoriya: maktab o'quvchisi — yoshga nomunosib, reklama, qimor, kattalar uchun sahifalar QAT'IY rad etiladi." : ""}
 Har bir sahifani tekshiring: matni shu savolga BEVOSITA aloqadormi (faqat bir xil so'z uchrashi yetmaydi; boshqa bank/tashkilot, transport, musiqa kabi aloqasiz mavzu — rad), xavfsiz va yoshga mosmi, qanday manba: official (davlat/rasmiy idora), primary (ilmiy tadqiqot, xalqaro tashkilot), edu, encyclopedia, news, other. Bir xil xabarning ko'chirmasi — faqat birinchisini oling.
 Javob — FAQAT shu ixcham JSON (indekslar raqam): {"keep":[0,3],"kind":{"0":"encyclopedia","3":"official"},"org":{"3":"tashkilot nomi"},"date":{"3":"2024-05-01"}}
@@ -127,5 +128,5 @@ ${readable.map((s, i) => `#${i} ${s.title}\nURL: ${s.url}\n${(s.text ?? "").slic
   const ok = verdict.filter((v) => v && v.relevant && v.safe && !v.duplicate && readable[v.i])
     .sort((a, b) => (rank[a.kind] ?? 5) - (rank[b.kind] ?? 5))
     .map((v) => ({ ...readable[v.i], kind: v.kind, org: v.org || undefined, date: v.date || undefined }));
-  return { sources: ok.slice(0, wanted), checked: readable.length, wanted, rejected: readable.length - ok.length };
+  return { sources: ok.slice(0, wanted), checked: readable.length, wanted, rejected: readable.length - ok.length, debug: { raw: raw.slice(0, 1500), titles: readable.map((r, i) => `#${i} ${r.title.slice(0, 70)} | ${r.url.slice(0, 80)} | ${(r.text ?? "").slice(0, 80)}`) } };
 }
