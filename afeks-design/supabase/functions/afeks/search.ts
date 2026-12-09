@@ -37,8 +37,8 @@ export async function bingSearch(q: string, lang = "uz", count = 8): Promise<Sou
   return out;
 }
 
-export async function wikiSearch(q: string, lang = "uz", n = 3): Promise<Source[]> {
-  const langs = lang === "uz" ? ["uz", "ru", "en"] : lang === "ru" ? ["ru", "en"] : ["en"];
+export async function wikiSearch(q: string, lang = "uz", n = 3, only = false): Promise<Source[]> {
+  const langs = only ? [lang] : lang === "uz" ? ["uz", "ru", "en"] : lang === "ru" ? ["ru", "en"] : ["en"];
   const out: Source[] = [];
   for (const L of langs) {
     try {
@@ -89,7 +89,7 @@ const SPAMMY = /pinterest\.|facebook\.com|instagram\.com|tiktok\.com|vk\.com\/|o
 export type Checked = Source & { org?: string; date?: string; kind?: string };
 export type ResearchResult = { sources: Checked[]; checked: number; wanted: number; rejected: number; debug?: any };
 /** Nomzodlarni yig'adi, sahifani o'qiydi, AI hakam bilan mavzuga moslik/xavfsizlikni tekshiradi. judge — JSON qaytaruvchi LLM chaqiruvi. */
-export async function verifiedResearch(opts: { question: string; queries: string[]; lang?: string; wanted?: number; school?: boolean; judge: (prompt: string) => Promise<string> }): Promise<ResearchResult> {
+export async function verifiedResearch(opts: { question: string; queries: string[]; wiki?: Record<string, string>; lang?: string; wanted?: number; school?: boolean; judge: (prompt: string) => Promise<string> }): Promise<ResearchResult> {
   const wanted = opts.wanted ?? 10;
   const seen = new Set<string>();
   const cands: Checked[] = [];
@@ -99,9 +99,10 @@ export async function verifiedResearch(opts: { question: string; queries: string
     if (seen.has(k)) return;
     seen.add(k); cands.push(s);
   };
-  const langs = [...new Set([opts.lang ?? "uz", "en"])];
-  const bing = await Promise.allSettled(opts.queries.slice(0, 4).map((q, i) => bingSearch(q, i === 0 ? (opts.lang ?? "uz") : /[a-z]/i.test(q) && !/[ʻ‘’']/.test(q) ? "en" : (opts.lang ?? "uz"), 8)));
-  const wikis = await Promise.allSettled(langs.map((L) => wikiSearch(opts.queries[0], L, 2)));
+  const wikiPlan = Object.entries(opts.wiki ?? {}).filter(([L, t]) => ["en", "uz", "ru"].includes(L) && String(t ?? "").trim());
+  if (!wikiPlan.length) wikiPlan.push(["en", opts.queries.find((q) => /^[\x00-\x7F]+$/.test(q)) ?? opts.queries[0]]);
+  const bing = await Promise.allSettled(opts.queries.slice(0, 4).map((q) => bingSearch(q, /site:\S+\.uz|[ʻ‘’]|o'|g'/.test(q) ? "uz" : "en", 8)));
+  const wikis = await Promise.allSettled(wikiPlan.map(([L, t]) => wikiSearch(String(t), L, 2, true)));
   for (const w of wikis) if (w.status === "fulfilled") for (const s of w.value) add(s);
   for (const b of bing) if (b.status === "fulfilled") for (const s of b.value) add(s);
   const pool = cands.slice(0, 22);

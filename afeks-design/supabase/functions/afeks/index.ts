@@ -57,16 +57,21 @@ function sourcesBlock(src: Source[], perChars = 1800) {
   return src.map((s, i) => `[${i + 1}] ${s.title}\nURL: ${s.url}\n${(s.text ?? s.snippet ?? "").slice(0, perChars)}`).join("\n\n");
 }
 
-async function searchQueries(topic: string, uid: string, n = 3): Promise<string[]> {
+/** Ikki tilli qidiruv rejasi (TZ-15): aniq kalit so'zlar, inglizcha birlamchi manbalar, mahalliy rasmiy saytlar. */
+type QPlan = { web: string[]; wiki: Record<string, string> };
+async function searchQueries(topic: string, uid: string, n = 3): Promise<QPlan> {
   try {
     const r = await completeChain(await chain("fast"), [
-      { role: "system", content: `Write ${n} short web search queries for the user's topic. Rules: keep proper names and institutions EXACTLY (e.g. "Markaziy bank" = Central Bank of the Republic of Uzbekistan, cbu.uz — never "National bank"); one query in English for international/scientific sources (prefer primary sources: official agencies, universities, encyclopedias); if the topic is about Uzbekistan, one query in Uzbek targeting official .uz sites; otherwise one in Russian. JSON only: {"q":["...","...","..."]}` },
+      { role: "system", content: `You plan web searches for a research assistant. The user writes mostly in Uzbek (watch out: Uzbek "suv" = water, not SUV; "sinf" = school grade; "referat" = school report — never search those words literally).
+Return JSON only: {"web":["..."],"wiki":{"en":"Exact English Wikipedia article title","uz":"O'zbekcha maqola nomi yoki bo'sh","ru":"Русское название или пусто"}}
+"web": ${n} precise keyword queries (no filler words like referat/haqida/uchun): 1–2 in English aimed at primary/educational sources (e.g. "water cycle evaporation condensation precipitation explained for students"), and if the topic concerns Uzbekistan, one in Uzbek with the official site (e.g. "Markaziy bank asosiy stavka site:cbu.uz"). Keep proper names exact ("Markaziy bank" = Central Bank of the Republic of Uzbekistan, cbu.uz — never "National bank").` },
       { role: "user", content: topic },
-    ], { json: true, max_tokens: 800, temperature: 0.2, timeout: 12_000 }, uid, "search");
-    const q = parseJsonLoose(r.content).q;
-    if (Array.isArray(q) && q.length) return [topic, ...q].slice(0, n + 1);
+    ], { max_tokens: 2500, temperature: 0.1, timeout: 15_000 }, uid, "search");
+    const j = parseJsonLoose(r.content);
+    const web = (Array.isArray(j.web) ? j.web : []).map((x: any) => String(x).slice(0, 160)).filter(Boolean).slice(0, n + 1);
+    if (web.length) return { web, wiki: j.wiki ?? {} };
   } catch { /* */ }
-  return [topic];
+  return { web: [topic], wiki: {} };
 }
 
 // ================================================================ CHAT
@@ -104,8 +109,8 @@ async function routeChat(req: Request, uid: string) {
       send({ t: "status", v: "Internetdan izlanmoqda…" });
       try {
         const qs = await searchQueries(String(last).slice(0, 300), uid, 3);
-        send({ t: "think", v: `Qidiruv so‘rovlari: ${qs.map((q) => `«${q}»`).join(", ")}\n` });
-        const rr: ResearchResult = await verifiedResearch({ question: String(last).slice(0, 400), queries: qs, lang: "uz", wanted: 10, judge: judgeFor(uid) });
+        send({ t: "think", v: `Qidiruv so‘rovlari: ${qs.web.map((q) => `«${q}»`).join(", ")}\n` });
+        const rr: ResearchResult = await verifiedResearch({ question: String(last).slice(0, 400), queries: qs.web, wiki: qs.wiki, lang: "uz", wanted: 10, judge: judgeFor(uid) });
         send({ t: "status", v: `${rr.checked} ta sahifa o‘qildi, ${rr.sources.length} tasi mos keldi…` });
         send({ t: "think", v: `${rr.checked} ta sahifa ochib o‘qildi; mavzuga aloqasiz yoki ishonchsiz ${rr.rejected} tasi chiqarib tashlandi.\n\n` });
         send({ t: "sources", sources: rr.sources.map((s) => ({ title: s.title, url: s.url, org: s.org, date: s.date })), checked: rr.checked, wanted: 10 });
@@ -266,7 +271,7 @@ async function routeSlidesStream(req: Request, uid: string) {
     if (body.web || body.rare) {
       send({ t: "status", v: "Internetdan faktlar yig‘ilmoqda (izlash bosqichi)…" });
       try {
-        const rr = await verifiedResearch({ question: topic, queries: await searchQueries(topic + (body.rare ? " qiziqarli kam ma'lum faktlar" : ""), uid, 3), lang: "uz", wanted: 8, school: /sinf|maktab|o'quvchi|o‘quvchi/i.test(String(body.audience ?? "")), judge: judgeFor(uid) });
+        const rr = await verifiedResearch({ question: topic, ...(await (async () => { const q = await searchQueries(topic + (body.rare ? " qiziqarli kam ma'lum faktlar" : ""), uid, 3); return { queries: q.web, wiki: q.wiki }; })()), lang: "uz", wanted: 8, school: /sinf|maktab|o'quvchi|o‘quvchi/i.test(String(body.audience ?? "")), judge: judgeFor(uid) });
         sources = rr.sources;
         if (sources.length) { facts = sourcesBlock(sources, 1400); send({ t: "sources", sources: sources.map((s) => ({ title: s.title, url: s.url, org: s.org })) }); }
         else send({ t: "status", v: "Ishonchli manba topilmadi — faktlarsiz, umumiy bilim asosida yoziladi." });
@@ -550,6 +555,7 @@ async function routeVideoShot(req: Request, uid: string) {
   const shot = shots[i];
   if (!shot) return json({ error: "Kadr topilmadi" }, 400);
   if (Number(shot.tries ?? 0) >= 4) return json({ error: "Bu kadr uchun urinishlar tugadi", code: "tries" }, 429);
+  if (typeof body.prompt === "string" && body.prompt.trim()) shot.prompt = body.prompt.trim().slice(0, 900);
   let image = body.image_url ? String(body.image_url) : null;
   if (image && !image.startsWith(env("SUPABASE_URL") ?? "https://")) image = null;
   shot.tries = Number(shot.tries ?? 0) + 1;
@@ -601,7 +607,7 @@ async function routeResearchSources(req: Request, uid: string) {
   try {
     const lang = body.language === "ru" ? "ru" : body.language === "en" ? "en" : "uz";
     const school = /maktab|sinf|litsey|kollej/i.test(String(body.level ?? "")) || /sinf/i.test(topic);
-    const rr = await verifiedResearch({ question: `${topic}${body.level ? ` (${body.level} darajasi uchun)` : ""}`, queries: await searchQueries(topic, uid, 3), lang, wanted: 10, school, judge: judgeFor(uid) });
+    const rr = await verifiedResearch({ question: `${topic}${body.level ? ` (${body.level} darajasi uchun)` : ""}`, ...(await (async () => { const q = await searchQueries(topic, uid, 3); return { queries: q.web, wiki: q.wiki }; })()), lang, wanted: 10, school, judge: judgeFor(uid) });
     const { data: job } = await db.from("jobs").insert({ user_id: uid, kind: "research", status: "generating", stage: "sources", total_units: 1, reservation_id: res.id ?? null, data: { topic, sections_done: 0 } }).select("id").single();
     await logGen({ user_id: uid, kind: "research", provider: "web", model: "verified", status: "ok", prompt: topic });
     if (!rr.sources.length) {
@@ -874,7 +880,9 @@ Deno.serve(async (req) => {
       }
       if (route === "research-test") {
         const b = await req.json();
-        const rr = await verifiedResearch({ question: b.q, queries: await searchQueries(b.q, adm!.id, 3), lang: "uz", wanted: 10, school: !!b.school, judge: judgeFor(adm!.id) });
+        const qp = await searchQueries(b.q, adm!.id, 3);
+        const rr = await verifiedResearch({ question: b.q, queries: qp.web, wiki: qp.wiki, lang: "uz", wanted: 10, school: !!b.school, judge: judgeFor(adm!.id) });
+        (rr.debug as any).plan = qp;
         return json({ checked: rr.checked, rejected: rr.rejected, sources: rr.sources.map((x) => ({ t: x.title.slice(0, 80), u: x.url, k: x.kind })), debug: rr.debug });
       }
       return json({ error: "?" }, 404);
