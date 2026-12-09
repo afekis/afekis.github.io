@@ -1,11 +1,11 @@
 // AFEKS Design — yagona server funksiyasi (Supabase Edge Function, Deno)
 // Barcha API kalitlar Supabase Secrets / Vault'da. Kodda hech qanday kalit yo'q.
 import {
-  db, env, loadSecrets, json, CORS, settings, chain, cost, getUser, profile, spend, refund, logGen,
+  db, env, loadSecrets, json, CORS, settings, chain, cost, getUser, profile, reserve, settle, release, limitStatus, type Reservation, logGen,
   withTimeout, errText, uploadMedia, b64ToBytes, bytesToB64, MODEL_NAMES, modelAllowed, normModel, OPENAI_COMPAT, hasKey, type Step,
 } from "./lib.ts";
 import { completeChain, completeOnce, streamChain, parseJsonLoose, type Msg } from "./llm.ts";
-import { webResearch, type Source } from "./search.ts";
+import { webResearch, verifiedResearch, type Source, type ResearchResult } from "./search.ts";
 
 const sse = (gen: (send: (o: unknown) => void) => Promise<void>) => {
   const stream = new ReadableStream({
@@ -19,10 +19,12 @@ const sse = (gen: (send: (o: unknown) => void) => Promise<void>) => {
   return new Response(stream, { headers: { ...CORS, "Content-Type": "text/event-stream", "Cache-Control": "no-cache" } });
 };
 
-async function charge(uid: string, c: number) {
-  const { data } = await db.rpc("afeks_charge", { p_user: uid, p_cost: c });
-  return data as { ok: boolean; error?: string; code?: string; credits?: number };
-}
+/** Manba hakami: qat'iy JSON qaytaradi. */
+const judgeFor = (uid: string) => async (prompt: string) => (await completeChain(await chain("fast"), [
+  { role: "system", content: "You are a strict, careful source verifier for a school-safe research assistant. Output JSON only." },
+  { role: "user", content: prompt },
+], { json: true, max_tokens: 3000, temperature: 0, timeout: 30_000 }, uid, "search")).content;
+const limitErr = (r: Reservation) => json({ error: r.error, code: r.code, state: r.state }, limitStatus(r.code));
 /** Ichki qadamlar (slayd rasmi, sahna rasmi, assignment bo'limi) uchun: yaqinda boshlangan asosiy ish bo'lishi shart. */
 async function ticketOk(uid: string, kinds: string[]) {
   const since = new Date(Date.now() - 40 * 60_000).toISOString();
@@ -58,7 +60,7 @@ function sourcesBlock(src: Source[], perChars = 1800) {
 async function searchQueries(topic: string, uid: string, n = 3): Promise<string[]> {
   try {
     const r = await completeChain(await chain("fast"), [
-      { role: "system", content: `Foydalanuvchi mavzusi bo'yicha internetda qidirish uchun ${n} ta qisqa so'rov yozing: bittasi o'zbekcha, bittasi ruscha, bittasi inglizcha. Faqat JSON: {"q":["...","...","..."]}` },
+      { role: "system", content: `Write ${n} short web search queries for the user's topic. Rules: keep proper names and institutions EXACTLY (e.g. "Markaziy bank" = Central Bank of the Republic of Uzbekistan, cbu.uz — never "National bank"); one query in English for international/scientific sources (prefer primary sources: official agencies, universities, encyclopedias); if the topic is about Uzbekistan, one query in Uzbek targeting official .uz sites; otherwise one in Russian. JSON only: {"q":["...","...","..."]}` },
       { role: "user", content: topic },
     ], { json: true, max_tokens: 800, temperature: 0.2, timeout: 12_000 }, uid, "search");
     const q = parseJsonLoose(r.content).q;
@@ -75,10 +77,17 @@ async function routeChat(req: Request, uid: string) {
   if (!modelAllowed(model, pr.plan, pr.role)) {
     return json({ error: `${MODEL_NAMES[model]} faqat ${model === "afeks-3.5-pro" ? "Ultra" : "Pro"} tarifda. Sozlamalar → Tarif bo'limidan oching.`, code: "plan" }, 403);
   }
-  const ckey = model === "afeks-3.5-pro" ? "chat_3_5_pro" : model === "afeks-3.1-pro" ? "chat_3_1_pro" : "chat_2_5";
-  const c = (await cost(ckey)) + (body.web ? await cost("web_search") : 0);
-  const sp = await spend(uid, "chat", c);
-  if (!sp.ok) return json({ error: sp.error, code: sp.code }, 429);
+  const voiceTurn = !!body.voice;
+  // Ovozli suhbat xabarlari limitdan yechilmaydi (TZ-25). Takror urinish bitta ish sifatida (idem).
+  const idem = body.idem ? String(body.idem).slice(0, 80) : null;
+  const res = voiceTurn ? ({ ok: true } as Reservation) : await reserve(uid, model === "afeks-2.5" ? "chat" : "chat_pro", 1, idem ? idem + ":c" : null);
+  if (!res.ok) return limitErr(res);
+  if (res.duplicate && res.ok && (res as any).status === "completed") { /* oldingi urinish yakunlangan — qayta hisoblanmaydi */ }
+  let webRes: Reservation | undefined;
+  if (body.web && !voiceTurn) {
+    webRes = await reserve(uid, "web", 1, idem ? idem + ":w" : null);
+    if (!webRes.ok) { await release(res); return limitErr(webRes); }
+  }
 
   const history: Msg[] = (body.messages ?? []).slice(-24).map((m: any) => ({ role: m.role === "assistant" ? "assistant" : "user", content: String(m.content ?? "").slice(0, 24_000) }));
   const voice = !!body.voice;
@@ -89,42 +98,44 @@ async function routeChat(req: Request, uid: string) {
   const last = history.at(-1)?.content ?? "";
 
   return sse(async (send) => {
-    send({ t: "start", credits: sp.credits, model: MODEL_NAMES[model] });
+    send({ t: "start", model: MODEL_NAMES[model] });
     const extra: Msg[] = [];
     if (body.web && last && !voice) {
-      send({ t: "status", v: "Searching the web…" });
+      send({ t: "status", v: "Internetdan izlanmoqda…" });
       try {
-        const qs = await searchQueries(String(last).slice(0, 300), uid, 2);
-        send({ t: "think", v: `Searching: ${qs.map((q) => `"${q}"`).join(", ")}\n` });
-        const src = await webResearch(qs, "uz", 6);
-        if (src.length) {
-          send({ t: "status", v: `Reading ${src.length} sources…` });
-          send({ t: "think", v: `Found ${src.length} sources: ${src.map((x) => { try { return new URL(x.url).hostname.replace(/^www\./, ""); } catch { return x.title; } }).join(", ")}\n\n` });
-          send({ t: "sources", sources: src.map((s) => ({ title: s.title, url: s.url })) });
-          extra.push({ role: "system", content: `Web search results (fresh). Use them and put [n] after facts taken from them:\n\n${sourcesBlock(src, 1500)}` });
+        const qs = await searchQueries(String(last).slice(0, 300), uid, 3);
+        send({ t: "think", v: `Qidiruv so‘rovlari: ${qs.map((q) => `«${q}»`).join(", ")}\n` });
+        const rr: ResearchResult = await verifiedResearch({ question: String(last).slice(0, 400), queries: qs, lang: "uz", wanted: 10, judge: judgeFor(uid) });
+        send({ t: "status", v: `${rr.checked} ta sahifa o‘qildi, ${rr.sources.length} tasi mos keldi…` });
+        send({ t: "think", v: `${rr.checked} ta sahifa ochib o‘qildi; mavzuga aloqasiz yoki ishonchsiz ${rr.rejected} tasi chiqarib tashlandi.\n\n` });
+        send({ t: "sources", sources: rr.sources.map((s) => ({ title: s.title, url: s.url, org: s.org, date: s.date })), checked: rr.checked, wanted: 10 });
+        if (rr.sources.length) {
+          extra.push({ role: "system", content: `Verified web sources (read and judged relevant). Rules: put a clickable citation [n] right after each sentence that a source DIRECTLY supports; never cite a source for a claim it does not contain; if sources disagree, say so and cite both sides; separate what sources say from your own conclusion. ${rr.sources.length < 10 ? `Only ${rr.sources.length} reliable sources were found (10 were wanted) — say this honestly in one short sentence at the end.` : ""}\n\n${sourcesBlock(rr.sources, 1400)}` });
+        } else {
+          extra.push({ role: "system", content: "Web search found NO reliable, relevant source for this question. Tell the user honestly (in their language) that no trustworthy source was found, answer only what you know with clear uncertainty, and do not invent links." });
         }
-      } catch { send({ t: "status", v: "" }); }
+      } catch { send({ t: "status", v: "" }); extra.push({ role: "system", content: "Web search failed. Tell the user briefly that the internet search did not work this time and answer carefully without citations." }); }
     }
     // Pullik modellar: murakkab vazifada bir nechta agent parallel ishlaydi (foydalanuvchi fikrlashda inglizcha qisqa izohlarni ko'radi)
     if (model !== "afeks-2.5" && !voice && last && looksComplex(String(last))) {
       const team = model === "afeks-3.5-pro" ? AGENTS : AGENTS.slice(0, 2);
-      send({ t: "status", v: `Coordinating ${team.length} agents…` });
+      send({ t: "status", v: `${team.length} ta agent ishlamoqda…` });
       const fast = await chain("fast");
       const ctx = history.slice(-6).map((m) => `${m.role}: ${String(m.content).slice(0, 1500)}`).join("\n");
       const notes = await Promise.all(team.map(async (a) => {
         try {
           const r = await completeChain(fast, [
-            { role: "system", content: `You are the ${a.role} agent in a small expert team helping write the final answer. ${a.task} Write terse notes in English, max 110 words, bullet points. Do not write the final answer.` },
+            { role: "system", content: `You are the ${a.role} agent in a small expert team helping write the final answer. ${a.task} Write terse notes in Uzbek (Latin), max 110 words, bullet points. Do not write the final answer.` },
             { role: "user", content: ctx || String(last).slice(0, 6000) },
           ], { max_tokens: 1200, temperature: 0.4, timeout: 18_000 }, uid, "agent");
           const n = r.content.trim();
-          send({ t: "think", v: `**${a.role} agent**\n${n}\n\n` });
+          send({ t: "think", v: `**${{ Analyst: "Tahlilchi", Expert: "Mutaxassis", Critic: "Tanqidchi" }[a.role] ?? a.role}**\n${n}\n\n` });
           return `${a.role}:\n${n}`;
         } catch { return ""; }
       }));
       const joined = notes.filter(Boolean).join("\n\n");
       if (joined) extra.push({ role: "system", content: "Private notes from your agent team (use them, never mention them):\n" + joined });
-      send({ t: "status", v: "Writing the answer…" });
+      send({ t: "status", v: "Javob yozilmoqda…" });
     }
     let finished = false;
     for await (const ev of streamChain(steps, [system, ...extra, ...history], { temperature, max_tokens: voice ? 500 : model === "afeks-2.5" ? 3000 : 8192 }, uid)) {
@@ -132,7 +143,7 @@ async function routeChat(req: Request, uid: string) {
       send(ev);
       if (ev.t === "done") finished = true;
     }
-    if (!finished) await refund(uid, c);
+    if (finished) { await settle(res); await settle(webRes); } else { await release(res); await release(webRes); }
   });
 }
 
@@ -140,7 +151,8 @@ async function routeChat(req: Request, uid: string) {
 async function enhancePrompt(prompt: string, uid: string, kind: "image" | "video") {
   try {
     const r = await completeChain(await chain("fast"), [
-      { role: "system", content: `You turn a user's ${kind} request (any language, often Uzbek) into one detailed English ${kind} prompt: subject, composition, lighting, style, camera${kind === "video" ? ", motion" : ""}. Keep any text the user wants in the image in quotes, in its original language. Output only the prompt, max 90 words.` },
+      { role: "system", content: `You turn a user's ${kind} request (any language, often Uzbek) into one detailed English ${kind} prompt: subject, composition, lighting, style${kind === "video" ? ", motion, camera move" : ""}.
+STYLE IS SACRED: if the user asks for a style (watercolor/akvarel, oil painting, anime, vector, 3D, sketch, pixel art…), put that style first and repeat it at the end, describe its medium (paper texture, brush strokes, pigment bleeding for watercolor), and NEVER add photographic terms (lens, mm, f-stop, DSLR, bokeh, photorealistic, 8k photo) unless the user asked for a photo. Keep any text the user wants in the image in quotes, in its original language. Output only the prompt, max 90 words.` },
       { role: "user", content: prompt },
     ], { max_tokens: 1200, temperature: 0.5, timeout: 12_000 }, uid, "prompt");
     return r.content.trim().replace(/^"|"$/g, "") || prompt;
@@ -201,30 +213,29 @@ async function routeImage(req: Request, uid: string) {
   const prompt = String(body.prompt ?? "").trim().slice(0, 2000);
   if (!prompt) return json({ error: "Rasm tavsifini yozing" }, 400);
   const n = Math.min(Math.max(Number(body.count ?? 1), 1), 4);
-  const c = (await cost("image")) * n;
-  const sp = await spend(uid, "image", c);
-  if (!sp.ok) return json({ error: sp.error, code: sp.code }, 429);
+  const res = await reserve(uid, "image", n, body.idem ? String(body.idem).slice(0, 80) : null);
+  if (!res.ok) return limitErr(res);
   const finalPrompt = body.enhance === false ? prompt : await enhancePrompt(prompt + (body.style ? `, style: ${body.style}` : ""), uid, "image");
   const results = await Promise.allSettled(Array.from({ length: n }, () => makeImage(uid, finalPrompt, body.aspect ?? "1:1", "image")));
   const ok = results.filter((r): r is PromiseFulfilledResult<any> => r.status === "fulfilled").map((r) => ({ url: r.value.url, id: r.value.id }));
   const failed = n - ok.length;
-  if (failed) await refund(uid, (c / n) * failed);
-  if (!ok.length) return json({ error: "Rasm yaratilmadi. Bir ozdan keyin qayta urining." }, 502);
+  await settle(res, ok.length);
+  if (!ok.length) return json({ error: "Rasm chizish bosqichida xato: rasm serverlari javob bermadi. Limit sarflanmadi — bir ozdan keyin qayta urinib ko‘ring.", stage: "image", retry: true }, 502);
   if (body.public) for (const o of ok) if (o.id) await db.from("generations").update({ public: true }).eq("id", o.id);
-  return json({ images: ok, prompt: finalPrompt, credits: (sp.credits ?? 0) + (c / n) * failed });
+  return json({ images: ok, prompt: finalPrompt, requested: n, delivered: ok.length });
 }
 
 /** Slayd yoki video sahnasi uchun rasm — umumiy galereyaga tushmaydi. */
 async function routeAssetImage(req: Request, uid: string, kind: "slide_image" | "video_asset") {
   const body = await req.json();
   if (!(await ticketOk(uid, kind === "slide_image" ? ["slides"] : ["motion"]))) return json({ error: "Avval prezentatsiya yoki video ssenariysini yarating" }, 403);
-  const c = await cost("slide_image");
-  const ch = await charge(uid, c);
-  if (!ch.ok) return json({ error: ch.error, code: ch.code }, 402);
+  // Bu rasmlar prezentatsiya/video ishining bir qismi (alohida limit yo'q), suiiste'moldan himoya: 40 daqiqada 60 tagacha
+  const { count } = await db.from("generations").select("id", { count: "exact", head: true }).eq("user_id", uid).eq("kind", kind).gte("created_at", new Date(Date.now() - 40 * 60_000).toISOString());
+  if ((count ?? 0) >= 60) return json({ error: "Bu ish uchun rasmlar soni chegarasiga yetildi." }, 429);
   try {
     const r = await makeImage(uid, String(body.prompt ?? "abstract background").slice(0, 1500), body.aspect ?? "16:9", kind);
-    return json({ url: r.url, credits: ch.credits });
-  } catch (e) { await refund(uid, c); return json({ error: errText(e) }, 502); }
+    return json({ url: r.url });
+  } catch (e) { return json({ error: "Rasm chizish bosqichida xato. Qayta urinib ko‘ring.", stage: "image", retry: true }, 502); }
 }
 
 // ================================================================ PREZENTATSIYA (ko'z oldida, NDJSON stream)
@@ -236,27 +247,32 @@ async function routeSlidesStream(req: Request, uid: string) {
   const model = normModel(body.model);
   const pr = await profile(uid);
   const useModel = modelAllowed(model, pr.plan, pr.role) ? model : "afeks-2.5";
-  const c = (await cost("slides")) + (body.web ? await cost("web_search") : 0);
-  const sp = await spend(uid, "slides", c);
-  if (!sp.ok) return json({ error: sp.error, code: sp.code }, 429);
-  await logGen({ user_id: uid, kind: "slides", status: "ok", prompt: topic, credits: c, model: MODEL_NAMES[useModel] });
+  const res = await reserve(uid, "slides", 1, body.idem ? String(body.idem).slice(0, 80) : null);
+  if (!res.ok) return limitErr(res);
+  let webRes: Reservation | undefined;
+  if (body.web || body.rare) { webRes = await reserve(uid, "web", 1); if (!webRes.ok) { await release(res); return limitErr(webRes); } }
+  await logGen({ user_id: uid, kind: "slides", status: "ok", prompt: topic, model: MODEL_NAMES[useModel] });
 
   return sse(async (send) => {
     let facts = "";
-    let sources: Source[] = [];
+    let sources: (Source & { org?: string })[] = [];
     if (body.web || body.rare) {
-      send({ t: "status", v: "Internetdan faktlar yig'ilmoqda…" });
+      send({ t: "status", v: "Internetdan faktlar yig‘ilmoqda (izlash bosqichi)…" });
       try {
-        sources = await webResearch(await searchQueries(topic + (body.rare ? " qiziqarli kam ma'lum faktlar" : ""), uid, 2), "uz", 6);
-        if (sources.length) { facts = sourcesBlock(sources, 1400); send({ t: "sources", sources: sources.map((s) => ({ title: s.title, url: s.url })) }); }
-      } catch { /* */ }
+        const rr = await verifiedResearch({ question: topic, queries: await searchQueries(topic + (body.rare ? " qiziqarli kam ma'lum faktlar" : ""), uid, 3), lang: "uz", wanted: 8, school: /sinf|maktab|o'quvchi|o‘quvchi/i.test(String(body.audience ?? "")), judge: judgeFor(uid) });
+        sources = rr.sources;
+        if (sources.length) { facts = sourcesBlock(sources, 1400); send({ t: "sources", sources: sources.map((s) => ({ title: s.title, url: s.url, org: s.org })) }); }
+        else send({ t: "status", v: "Ishonchli manba topilmadi — faktlarsiz, umumiy bilim asosida yoziladi." });
+      } catch { send({ t: "status", v: "Internetdan izlash ishlamadi — davom etilmoqda." }); }
     }
     send({ t: "status", v: "Slaydlar yozilmoqda…" });
     const sys = `Siz Gamma.app darajasidagi prezentatsiya dizayneri va ssenariy muallifisiz.
 Natijani NDJSON ko'rinishida qaytaring: HAR BIR QATOR — bitta to'liq JSON obyekt, boshqa hech narsa yozmang (markdown, izoh, \`\`\` yo'q).
 1-qator: {"type":"deck","title":"...","subtitle":"..."}
 Keyin ${count} ta qator: {"type":"slide","layout":"cover|split|split-left|full|cards|stats|quote|timeline|text|closing","title":"...","subtitle":"...","bullets":["..."],"cards":[{"title":"...","text":"..."}],"stats":[{"value":"...","label":"..."}],"quote":"...","narration":"diktor matni 2-4 tabiiy gap","image_prompt":"English photo prompt that precisely matches THIS slide's content, ${body.style ?? "cinematic natural photo, soft light"}, no text"}
-Qoidalar: til — ${body.language ?? "o'zbek (lotin)"}. Birinchi slayd layout=cover, oxirgisi layout=closing. Layoutlarni almashtirib ishlating (kamida 5 xil). Har slaydda 2-4 qisqa band yoki 3 ta karta. Matn qisqa va kuchli bo'lsin.
+Qoidalar: til — ${body.language ?? "o'zbek (lotin)"}. Birinchi slayd layout=cover, oxirgisi layout=closing. Layoutlarni almashtirib ishlating. Har slayd BITTA asosiy fikrga xizmat qilsin, sarlavha shu fikrni aniq aytsin. Har slaydda 2-4 qisqa band yoki 3 ta karta; to'liq gaplar, chala jumla yo'q.
+"stats" maketini FAQAT manbada bor, birligi, davri va ma'nosi aniq raqamlar uchun ishlating (masalan "2023-yilda 36 mln aholi"). "90%" kabi kontekstsiz yoki manbasiz foiz, "Har yili" kabi raqam bo'lmagan qiymat stats'ga QO'YILMASIN — bunday holda "cards" ishlating.
+image_prompt aniq bo'lsin: obyektlar, soni, joy/davr, uslub; formula, raqam va yozuvlarni rasmga yozdirmang.
 ${body.rare ? "Kam ma'lum, hayratlanarli, ko'pchilik eshitmagan faktlarni qo'shing — lekin faqat quyidagi manbalarda yoki ishonchli bilimda bor faktlarni; to'qimang." : "Raqam va faktlarni to'qimang; aniq bo'lmasa umumiy yozing."}
 ${body.audience ? "Auditoriya: " + String(body.audience).slice(0, 200) : ""}
 ${facts ? "\nManbalar (faktlar shu yerdan olinsin):\n" + facts : ""}`;
@@ -277,10 +293,11 @@ ${facts ? "\nManbalar (faktlar shu yerdan olinsin):\n" + facts : ""}`;
         buf = parts.pop() ?? "";
         for (const p of parts) flush(p);
       } else if (ev.t === "done") { flush(buf); buf = ""; }
-      else if (ev.t === "error") { if (!n) await refund(uid, c); send(ev); return; }
+      else if (ev.t === "error") { if (!n) { await release(res); await release(webRes); } else { await settle(res); await settle(webRes); } send({ ...ev, stage: "text" }); return; }
     }
     if (buf) flush(buf);
-    if (!n) { await refund(uid, c); send({ t: "error", error: "Slaydlar tuzilmadi, qayta urinib ko'ring." }); return; }
+    if (!n) { await release(res); await release(webRes); send({ t: "error", stage: "text", error: "Matn yozish bosqichida xato: slaydlar tuzilmadi. Limit sarflanmadi — qayta urinib ko‘ring." }); return; }
+    await settle(res); await settle(webRes);
     send({ t: "end", count: n, sources: sources.map((s) => ({ title: s.title, url: s.url })) });
   });
 }
@@ -293,9 +310,9 @@ async function routeMotionScript(req: Request, uid: string) {
   const scenes = Math.min(Math.max(Number(body.scenes ?? 6), 3), 12);
   const textMode = body.mode === "text";
   const answers = Array.isArray(body.answers) ? body.answers.map((a: any) => `- ${a.q}: ${a.a}`).join("\n").slice(0, 1500) : "";
-  const c = await cost("motion");
-  const sp = await spend(uid, "motion", c);
-  if (!sp.ok) return json({ error: sp.error, code: sp.code }, 429);
+  const target = Math.min(Math.max(Number(body.duration ?? 30), 10), 180);
+  const res = await reserve(uid, "motion", target, body.idem ? String(body.idem).slice(0, 80) : null);
+  if (!res.ok) return limitErr(res);
   try {
     const r = await completeChain(await chain("fast"), [
       { role: "system", content: `Siz motion-dizayner va reklama ssenariy muallifisiz. Qisqa video uchun ${scenes} ta sahna yozing. Faqat JSON:
@@ -303,14 +320,27 @@ ${textMode
   ? `{"title":"...","theme":{"bg":"#hex (to'q)","fg":"#hex","accent":"#hex (yorqin)"},"scenes":[{"visual":"kinetic|counter|list|quote|split-words|logo|wave","title":"2-6 so'zli kuchli sarlavha","text":"1 qisqa gap yoki ro'yxat uchun 3 band '·' bilan","number":"faqat counter uchun: masalan 87%","narration":"diktor matni 1-2 gap","duration":4}]}
 Bu RASMSIZ, faqat matn va grafik animatsiyali (HTML/kinetik tipografiya, Claude motion uslubida) video. Har sahnada visual turini almashtirib turing.`
   : `{"title":"...","theme":{"bg":"#hex","fg":"#hex","accent":"#hex"},"scenes":[{"title":"katta qisqa sarlavha (2-6 so'z)","text":"1 qisqa gap","narration":"diktor matni 1-2 gap","image_prompt":"English cinematic photo prompt for this scene, no text","animation":"zoom-in|zoom-out|pan-left|pan-right|slide-up|split|kinetic","duration":4}]}`}
-Til: ${body.language ?? "o'zbek (lotin)"}. Format: ${body.aspect ?? "16:9"}. Uslub: ${body.style ?? "zamonaviy, dinamik"}. Birinchi sahna — kuchli ochilish, oxirgisi — chaqiriq (CTA).${answers ? "\nFoydalanuvchi aniqlashtirgan javoblar:\n" + answers : ""}` },
+Til: ${body.language ?? "o'zbek (lotin)"}. Format: ${body.aspect ?? "16:9"}. Uslub: ${body.style ?? "zamonaviy, dinamik"}. Birinchi sahna — kuchli ochilish, oxirgisi — chaqiriq (CTA).
+UMUMIY DAVOMIYLIK aynan ${target} soniya: sahnalar "duration" yig'indisi ${target} ga teng bo'lsin. Diktor matni sahna vaqtiga sig'sin (o'zbekcha ~2.2 so'z/soniya, ya'ni sahna soniyasi × 2 so'zdan oshmasin).
+Diktor matni ravon, tabiiy o'zbek adabiy tilida: g'aliz kalka iboralar yo'q ("Yerli turistlar" emas — "mahalliy sayyohlar"), qisqartmalarni so'z bilan yozing (CO₂ → "karbonat angidrid").
+Joy va voqea nomlari barcha sahnalarda izchil; image_prompt aynan shu sahnadagi aniq joy/obyektni tasvirlasin (masalan Registon — "Registan square, Samarkand, three madrasas with blue tiled domes"), boshqa turdagi inshootni emas.${answers ? "\nFoydalanuvchi aniqlashtirgan javoblar:\n" + answers : ""}` },
       { role: "user", content: prompt },
     ], { json: true, max_tokens: 5000, temperature: 0.8, timeout: 60_000 }, uid, "motion");
     const script = parseJsonLoose(r.content);
     script.scenes = (script.scenes ?? []).slice(0, scenes);
-    await logGen({ user_id: uid, kind: "motion", status: "ok", prompt, credits: c, duration_ms: r.ms });
-    return json({ script, credits: sp.credits });
-  } catch (e) { await refund(uid, c); return json({ error: "Ssenariy tuzilmadi: " + errText(e).slice(0, 200) }, 502); }
+    // davomiylikni aynan nishonga keltirish (0.1 s aniqlikda)
+    const raw = script.scenes.map((x: any) => Math.max(1.5, Number(x.duration) || target / script.scenes.length));
+    const sum = raw.reduce((a: number, b: number) => a + b, 0);
+    let acc = 0;
+    script.scenes.forEach((x: any, i: number) => {
+      x.duration = i === script.scenes.length - 1 ? Math.round((target - acc) * 10) / 10 : Math.round((raw[i] / sum) * target * 10) / 10;
+      acc += x.duration;
+    });
+    script.target = target;
+    await settle(res);
+    await logGen({ user_id: uid, kind: "motion", status: "ok", prompt, duration_ms: r.ms });
+    return json({ script });
+  } catch (e) { await release(res); return json({ error: "Ssenariy yozish bosqichida xato. Limit sarflanmadi — qayta urinib ko‘ring.", stage: "text", retry: true }, 502); }
 }
 
 /** Video yaratishdan oldin 3-4 ta aniqlashtiruvchi savol (Claude kabi). */
@@ -318,8 +348,6 @@ async function routeVideoQuestions(req: Request, uid: string) {
   const body = await req.json();
   const prompt = String(body.prompt ?? "").trim().slice(0, 1500);
   if (!prompt) return json({ error: "Video mavzusini yozing" }, 400);
-  const sp = await spend(uid, "chat", 0);
-  if (!sp.ok) return json({ error: sp.error, code: sp.code }, 429);
   try {
     const r = await completeChain(await chain("fast"), [
       { role: "system", content: `Foydalanuvchi video yaratmoqchi. Yaxshi natija uchun unga 3 ta qisqa aniqlashtiruvchi savol bering (maqsad/auditoriya, kayfiyat/uslub, asosiy xabar yoki CTA kabi — mavzuga moslab). Har savolga 3-4 ta tayyor qisqa variant. Til: o'zbek (lotin). Faqat JSON: {"questions":[{"q":"...","options":["...","...","..."]}]}` },
@@ -334,43 +362,89 @@ async function routeVideoQuestions(req: Request, uid: string) {
 async function routeAssignImage(req: Request, uid: string) {
   const body = await req.json();
   if (!(await ticketOk(uid, ["research"]))) return json({ error: "Avval izlanishni boshlang" }, 403);
-  const c = await cost("slide_image");
-  const ch = await charge(uid, c);
-  if (!ch.ok) return json({ error: ch.error, code: ch.code }, 402);
+  const { count } = await db.from("generations").select("id", { count: "exact", head: true }).eq("user_id", uid).eq("kind", "assign_image").gte("created_at", new Date(Date.now() - 40 * 60_000).toISOString());
+  if ((count ?? 0) >= 12) return json({ error: "Bu ish uchun rasmlar soni chegarasiga yetildi." }, 429);
   try {
-    const r = await makeImage(uid, String(body.prompt ?? "academic illustration").slice(0, 1200) + ", clean educational illustration, no text", "16:9", "assign_image");
-    return json({ url: r.url, credits: ch.credits });
-  } catch (e) { await refund(uid, c); return json({ error: errText(e) }, 502); }
+    const r = await makeImage(uid, String(body.prompt ?? "academic illustration").slice(0, 1200) + ", clean educational illustration, no text, no letters", "16:9", "assign_image");
+    return json({ url: r.url });
+  } catch (e) { return json({ error: "Rasm chizish bosqichida xato", stage: "image", retry: true }, 502); }
 }
 
 // ================================================================ AI VIDEO (generativ)
-async function routeVideo(req: Request, uid: string) {
-  const body = await req.json();
-  const prompt = String(body.prompt ?? "").trim().slice(0, 1500);
-  if (!prompt) return json({ error: "Video tavsifini yozing" }, 400);
-  const c = await cost("video");
-  const sp = await spend(uid, "video", c);
-  if (!sp.ok) return json({ error: sp.error, code: sp.code }, 429);
-  const finalPrompt = await enhancePrompt(prompt, uid, "video");
-  const duration = Math.min(Math.max(Number(body.duration ?? 5), 2), 10);
+// Hugging Face Space (Gradio, ZeroGPU) — bepul GPU kvotasi HF tokeni egasiga hisoblanadi
+const spaceHost = (id: string) => `https://${id.toLowerCase().replace(/[\/._]/g, "-")}.hf.space`;
+async function gradioCall(space: string, api: string, data: unknown[], signal: AbortSignal) {
+  const base = spaceHost(space);
+  const auth: Record<string, string> = env("HF_TOKEN") ? { Authorization: `Bearer ${env("HF_TOKEN")}` } : {};
+  const r = await fetch(`${base}/gradio_api/call/${api}`, { method: "POST", signal, headers: { "Content-Type": "application/json", ...auth }, body: JSON.stringify({ data }) });
+  if (!r.ok) throw new Error(`space ${r.status}: ${(await r.text()).slice(0, 160)}`);
+  const { event_id } = await r.json();
+  const st = await fetch(`${base}/gradio_api/call/${api}/${event_id}`, { signal, headers: auth });
+  const text = await st.text();
+  const blocks = text.split(/\n\n+/);
+  for (const bl of blocks) {
+    const ev = bl.match(/^event:\s*(\w+)/m)?.[1];
+    const dat = bl.match(/^data:\s*(.*)$/m)?.[1] ?? "";
+    if (ev === "error") throw new Error("space xatosi: " + dat.slice(0, 200));
+    if (ev === "complete") {
+      const out = JSON.parse(dat);
+      const find = (x: any): string | null => {
+        if (!x) return null;
+        if (typeof x === "object") {
+          if (typeof x.url === "string" && /\.(mp4|webm|mov)(\?|$)/i.test(x.url + (x.path ?? ""))) return x.url;
+          if (typeof x.path === "string" && /\.(mp4|webm|mov)$/i.test(x.path)) return x.url ?? `${base}/gradio_api/file=${x.path}`;
+          for (const v of Object.values(x)) { const f = find(v); if (f) return f; }
+        }
+        return null;
+      };
+      const url = find(out);
+      if (!url) throw new Error("space video qaytarmadi");
+      const v = await fetch(url, { signal, headers: auth });
+      if (!v.ok) throw new Error("space fayli yuklanmadi " + v.status);
+      return new Uint8Array(await v.arrayBuffer());
+    }
+  }
+  throw new Error("space javobi tugallanmadi (GPU kvotasi tugagan bo'lishi mumkin)");
+}
+
+/** Bitta video klip (≤5 s Wan / ≤8 s LTX). o.image_url — boshlang'ich kadr (sahnalar izchilligi uchun). */
+async function generateClip(uid: string, o: { prompt: string; image_url?: string | null; duration: number; aspect: string }) {
   const s = await settings();
+  const duration = Math.min(Math.max(o.duration, 1), 8);
+  const prompt = o.prompt;
+  const errors: string[] = [];
   for (const step of await chain("video")) {
     const t0 = Date.now();
-    const t = withTimeout(140_000);
+    const t = withTimeout(135_000);
     try {
       let bytes: Uint8Array | null = null;
       let type = "video/mp4";
-      if (step.provider === "colab") {
+      let secs = duration;
+      if (step.provider === "hf-space") {
+        // model: "<space id>|<api>|<turi>" — turi wan (I2V, ≤5 s) yoki ltx (T2V/I2V, ≤8.5 s)
+        const [space, api, flavor] = step.model.split("|");
+        if (flavor === "wan") {
+          if (!o.image_url) continue;
+          secs = Math.min(duration, 5);
+          bytes = await gradioCall(space, api, [{ path: o.image_url, url: o.image_url, meta: { _type: "gradio.FileData" } }, prompt, 6,
+            "static, blurry, low quality, deformed, extra limbs, text, watermark, sudden scene change", secs, 1, 1, Math.floor(Math.random() * 1e9), true], t.signal);
+        } else {
+          secs = Math.min(duration, 8);
+          const [w, h] = o.aspect === "9:16" ? [480, 832] : o.aspect === "1:1" ? [640, 640] : [832, 480];
+          const img = o.image_url ? { path: o.image_url, url: o.image_url, meta: { _type: "gradio.FileData" } } : null;
+          bytes = await gradioCall(space, img ? "image_to_video" : "text_to_video", [prompt, "worst quality, inconsistent motion, blurry, jittery, distorted", img, null, h, w, img ? "image-to-video" : "text-to-video", secs, 9, Math.floor(Math.random() * 1e9), true, 1, true], t.signal);
+        }
+      } else       if (step.provider === "colab") {
         const base = String(s.colab_url ?? "").trim().replace(/\/$/, "");
         if (!base) continue;
-        const r = await fetch(`${base}/generate`, { method: "POST", signal: t.signal, headers: { "Content-Type": "application/json", "bypass-tunnel-reminder": "true" }, body: JSON.stringify({ prompt: finalPrompt, image_url: body.image_url ?? null, duration }) });
+        const r = await fetch(`${base}/generate`, { method: "POST", signal: t.signal, headers: { "Content-Type": "application/json", "bypass-tunnel-reminder": "true" }, body: JSON.stringify({ prompt: prompt, image_url: o.image_url ?? null, duration }) });
         if (!r.ok) throw new Error(`colab ${r.status}`);
         type = r.headers.get("content-type") ?? type;
         if (type.includes("json")) { const d = await r.json(); if (d.video_base64) bytes = b64ToBytes(d.video_base64); else if (d.url) { const rr = await fetch(d.url); bytes = new Uint8Array(await rr.arrayBuffer()); type = "video/mp4"; } }
         else bytes = new Uint8Array(await r.arrayBuffer());
       } else if (step.provider === "pollinations") {
-        let u = `https://gen.pollinations.ai/image/${encodeURIComponent(finalPrompt)}?model=${encodeURIComponent(step.model)}&duration=${duration}&aspectRatio=${encodeURIComponent(body.aspect ?? "16:9")}&nologo=true`;
-        if (body.image_url) u += `&image=${encodeURIComponent(body.image_url)}`;
+        let u = `https://gen.pollinations.ai/image/${encodeURIComponent(prompt)}?model=${encodeURIComponent(step.model)}&duration=${duration}&aspectRatio=${encodeURIComponent(o.aspect ?? "16:9")}&nologo=true`;
+        if (o.image_url) u += `&image=${encodeURIComponent(o.image_url)}`;
         const r = await fetch(u, { signal: t.signal, headers: { Authorization: `Bearer ${env("POLLINATIONS_API_KEY")}` } });
         if (!r.ok) throw new Error(`pollinations ${r.status}: ${(await r.text()).slice(0, 200)}`);
         type = r.headers.get("content-type") ?? type;
@@ -380,7 +454,7 @@ async function routeVideo(req: Request, uid: string) {
         // Hugging Face Inference Providers (fal-ai navbati). step.model = fal model yo'li, masalan "fal-ai/wan/v2.2-5b/text-to-video"
         const base = `https://router.huggingface.co/fal-ai/${step.model}`;
         const auth = { Authorization: `Bearer ${env("HF_TOKEN")}`, "Content-Type": "application/json" };
-        const r = await fetch(`${base}?_subdomain=queue`, { method: "POST", signal: t.signal, headers: auth, body: JSON.stringify({ prompt: finalPrompt, ...(body.image_url ? { image_url: body.image_url } : {}) }) });
+        const r = await fetch(`${base}?_subdomain=queue`, { method: "POST", signal: t.signal, headers: auth, body: JSON.stringify({ prompt: prompt, ...(o.image_url ? { image_url: o.image_url } : {}) }) });
         if (!r.ok) throw new Error(`hf ${r.status}: ${(await r.text()).slice(0, 200)}`);
         const q = await r.json();
         const statusUrl = String(q.status_url ?? "").replace("https://queue.fal.run", "https://router.huggingface.co/fal-ai");
@@ -397,7 +471,7 @@ async function routeVideo(req: Request, uid: string) {
         bytes = new Uint8Array(await (await fetch(vurl, { signal: t.signal })).arrayBuffer());
       } else if (step.provider === "openrouter-video") {
         const auth = { Authorization: `Bearer ${env("OPENROUTER_API_KEY")}`, "Content-Type": "application/json", "HTTP-Referer": "https://afekis.github.io/afeks-design/", "X-Title": "AFEKS Design" };
-        const r = await fetch("https://openrouter.ai/api/v1/videos", { method: "POST", signal: t.signal, headers: auth, body: JSON.stringify({ model: step.model, prompt: finalPrompt, duration, aspect_ratio: body.aspect ?? "16:9", ...(body.image_url ? { image_url: body.image_url } : {}) }) });
+        const r = await fetch("https://openrouter.ai/api/v1/videos", { method: "POST", signal: t.signal, headers: auth, body: JSON.stringify({ model: step.model, prompt: prompt, duration, aspect_ratio: o.aspect ?? "16:9", ...(o.image_url ? { image_url: o.image_url } : {}) }) });
         if (!r.ok) throw new Error(`openrouter ${r.status}: ${(await r.text()).slice(0, 200)}`);
         let job = await r.json();
         for (let i = 0; i < 60 && !["completed", "succeeded", "failed"].includes(String(job.status ?? "").toLowerCase()) && !job.url && !job.video_url; i++) {
@@ -409,15 +483,104 @@ async function routeVideo(req: Request, uid: string) {
         bytes = new Uint8Array(await (await fetch(vurl, { signal: t.signal })).arrayBuffer());
       } else continue;
       if (!bytes || bytes.length < 10_000) throw new Error("video bo'sh");
-      const url = await uploadMedia(uid, bytes, type, type.includes("webm") ? "webm" : "mp4");
-      await logGen({ user_id: uid, kind: "video", provider: step.provider, model: step.model, status: "ok", prompt, result_url: url, credits: c, duration_ms: Date.now() - t0 });
-      return json({ url, prompt: finalPrompt, credits: sp.credits });
+      const url = await uploadMedia(uid, bytes, type, type.includes("webm") ? "webm" : "mp4", "video_shots");
+      await logGen({ user_id: uid, kind: "video_shot", provider: step.provider, model: step.model.split("|")[0], status: "ok", prompt, result_url: url, duration_ms: Date.now() - t0 });
+      return { url, seconds: secs, provider: step.provider };
     } catch (e) {
-      await logGen({ user_id: uid, kind: "video", provider: step.provider, model: step.model, status: "error", prompt, error: errText(e), duration_ms: Date.now() - t0 });
+      errors.push(`${step.provider}: ${errText(e).slice(0, 120)}`);
+      await logGen({ user_id: uid, kind: "video_shot", provider: step.provider, model: step.model.split("|")[0], status: "error", prompt, error: errText(e), duration_ms: Date.now() - t0 });
     } finally { t.done(); }
   }
-  await refund(uid, c);
-  return json({ error: "AI video hozir yaratilmadi. “Motion video” rejimi har doim ishlaydi — u rasmlar, matn animatsiyasi va ovoz bilan video yasaydi." }, 502);
+  throw new Error(errors.join(" · ") || "video provayderi yo'q");
+}
+
+const VIDEO_MAX: Record<string, number> = { free: 10, pro: 30, ultra: 60 };
+/** 1-bosqich: storyboard (≈10 s sahnalar, har biri 5 s lik ikki kadrdan), limit rezervi, ish (job) yozuvi. */
+async function routeVideoPlan(req: Request, uid: string) {
+  const body = await req.json();
+  const prompt = String(body.prompt ?? "").trim().slice(0, 1500);
+  if (!prompt) return json({ error: "Video tavsifini yozing" }, 400);
+  const pr = await profile(uid);
+  const plan = pr.role === "admin" ? "ultra" : (await db.rpc("afeks_plan_of", { p_user: uid })).data ?? "free";
+  const allowed = [10, 20, 30, 60].filter((d) => d <= (VIDEO_MAX[plan] ?? 10));
+  const duration = Number(body.duration ?? 10);
+  if (!allowed.includes(duration)) return json({ error: `Joriy tarifda AI video davomiyligi: ${allowed.join(", ")} soniya.`, code: "plan", allowed }, 403);
+  const aspect = ["16:9", "9:16", "1:1"].includes(body.aspect) ? body.aspect : "16:9";
+  const res = await reserve(uid, "video", duration, body.idem ? String(body.idem).slice(0, 80) : null);
+  if (!res.ok) return limitErr(res);
+  const nScenes = Math.max(1, Math.round(duration / 10));
+  try {
+    const answers = Array.isArray(body.answers) ? body.answers.map((a: any) => `- ${a.q}: ${a.a}`).join("\n").slice(0, 1200) : "";
+    const r = await completeChain(await chain("afeks-3.1-pro"), [
+      { role: "system", content: `You are a film director writing a storyboard for a ${duration}-second AI-generated video made of ${nScenes} connected scenes of 10 seconds; each scene = 2 shots of 5 seconds. The next shot always starts from the LAST FRAME of the previous shot, so motion must continue naturally (no hard cuts unless a scene changes, and even then keep the same characters, wardrobe, location style, colour palette and lighting).
+Return JSON only:
+{"title":"short Uzbek title","bible":"English: characters (age, face, hair, clothes), setting, palette, lighting, camera style — repeated in every shot","keyframe":"English prompt for the very first frame (photo-real still, aspect ${aspect})","scenes":[{"title":"Uzbek scene title","summary":"Uzbek 1 sentence","shots":["English motion prompt for shot 1 (what moves, camera move)","English motion prompt for shot 2 continuing from shot 1"]}]}
+Exactly ${nScenes} scenes, each with exactly 2 shots. Prompts describe motion and camera (dolly in, pan left, orbit…), not new subjects.` },
+      { role: "user", content: prompt + (answers ? "\nClarifications:\n" + answers : "") },
+    ], { json: true, max_tokens: 4000, temperature: 0.6, timeout: 45_000 }, uid, "video");
+    const plan2 = parseJsonLoose(r.content);
+    plan2.scenes = (plan2.scenes ?? []).slice(0, nScenes);
+    if (!plan2.scenes.length) throw new Error("storyboard bo'sh");
+    const shots = plan2.scenes.flatMap((sc: any, si: number) => (sc.shots ?? []).slice(0, 2).map((p: string) => ({ scene: si, prompt: `${p}. ${plan2.bible ?? ""}`.slice(0, 900), status: "pending" })));
+    const { data: job } = await db.from("jobs").insert({ user_id: uid, kind: "video", status: "generating", stage: "plan", total_units: duration, reservation_id: res.id ?? null, data: { prompt, aspect, plan: plan2, shots, seconds_per_shot: duration / shots.length } }).select("id").single();
+    await logGen({ user_id: uid, kind: "video", status: "ok", prompt, model: "storyboard" });
+    return json({ job_id: job?.id, plan: plan2, shots, aspect, duration, seconds_per_shot: duration / shots.length });
+  } catch (e) {
+    await release(res);
+    return json({ error: "Storyboard (reja) bosqichida xato. Limit sarflanmadi — qayta urinib ko‘ring.", stage: "plan", retry: true }, 502);
+  }
+}
+
+/** 2-bosqich: bitta kadr. Mijoz oldingi kadrning oxirgi tasvirini image_url qilib yuboradi. */
+async function routeVideoShot(req: Request, uid: string) {
+  const body = await req.json();
+  const { data: job } = await db.from("jobs").select("*").eq("id", body.job_id).eq("user_id", uid).single();
+  if (!job) return json({ error: "Ish topilmadi" }, 404);
+  if (job.status === "cancelled") return json({ error: "Ish bekor qilingan", code: "cancelled" }, 409);
+  const i = Number(body.shot ?? 0);
+  const shots = job.data.shots ?? [];
+  const shot = shots[i];
+  if (!shot) return json({ error: "Kadr topilmadi" }, 400);
+  if (Number(shot.tries ?? 0) >= 4) return json({ error: "Bu kadr uchun urinishlar tugadi", code: "tries" }, 429);
+  let image = body.image_url ? String(body.image_url) : null;
+  if (image && !image.startsWith(env("SUPABASE_URL") ?? "https://")) image = null;
+  shot.tries = Number(shot.tries ?? 0) + 1;
+  shot.status = "generating";
+  await db.from("jobs").update({ stage: `shot ${i + 1}/${shots.length}`, data: { ...job.data, shots }, updated_at: new Date().toISOString() }).eq("id", job.id);
+  try {
+    if (!image) {
+      const k = await makeImage(uid, `${job.data.plan?.keyframe ?? shot.prompt}. ${job.data.plan?.bible ?? ""}`.slice(0, 1400), job.data.aspect ?? "16:9", "video_asset");
+      image = k.url;
+    }
+    const clip = await generateClip(uid, { prompt: shot.prompt, image_url: image, duration: Number(job.data.seconds_per_shot ?? 5), aspect: job.data.aspect ?? "16:9" });
+    const { data: fresh } = await db.from("jobs").select("data,status").eq("id", job.id).single();
+    const fs = fresh?.data?.shots ?? shots;
+    fs[i] = { ...fs[i], status: "done", url: clip.url, seconds: clip.seconds, start_image: image };
+    await db.from("jobs").update({ data: { ...fresh?.data, shots: fs }, done_units: fs.filter((x: any) => x.status === "done").reduce((a: number, x: any) => a + Number(job.data.seconds_per_shot ?? 5), 0), updated_at: new Date().toISOString() }).eq("id", job.id);
+    return json({ url: clip.url, seconds: clip.seconds, start_image: image });
+  } catch (e) {
+    const { data: fresh } = await db.from("jobs").select("data").eq("id", job.id).single();
+    const fs = fresh?.data?.shots ?? shots;
+    fs[i] = { ...fs[i], status: "error", error: errText(e).slice(0, 300) };
+    await db.from("jobs").update({ data: { ...fresh?.data, shots: fs }, updated_at: new Date().toISOString() }).eq("id", job.id);
+    const quota = /quota|ZeroGPU|GPU task aborted|exceeded/i.test(errText(e));
+    return json({ error: quota ? "Video GPU serverining kunlik bepul kvotasi tugadi yoki band. Shu kadrni keyinroq qayta yaratish mumkin — ish saqlangan." : "Video kadrini yaratish bosqichida xato. Shu kadrni qayta yaratishingiz mumkin — ish saqlangan.", stage: "render", retry: true, shot: i }, 502);
+  }
+}
+
+/** 3-bosqich: montaj tugadi yoki bekor qilindi — faqat yetkazilgan soniyalar limitdan yechiladi. */
+async function routeVideoFinish(req: Request, uid: string) {
+  const body = await req.json();
+  const { data: job } = await db.from("jobs").select("*").eq("id", body.job_id).eq("user_id", uid).single();
+  if (!job) return json({ error: "Ish topilmadi" }, 404);
+  if (["done", "cancelled"].includes(job.status)) return json({ ok: true, status: job.status });
+  const delivered = Math.min(Number(job.total_units), (job.data.shots ?? []).filter((x: any) => x.status === "done").length * Number(job.data.seconds_per_shot ?? 5));
+  const cancel = !!body.cancel;
+  const status = cancel ? "cancelled" : "done";
+  if (job.reservation_id) await settle({ ok: true, id: job.reservation_id }, cancel ? delivered : Math.min(delivered, Number(body.seconds ?? delivered)));
+  await db.from("jobs").update({ status, stage: status, done_units: delivered, data: { ...job.data, final_url: body.url ?? null }, updated_at: new Date().toISOString() }).eq("id", job.id);
+  if (body.url && !cancel) await logGen({ user_id: uid, kind: "video", status: "ok", prompt: job.data.prompt, result_url: String(body.url), model: "montaj" });
+  return json({ ok: true, status, used_seconds: delivered });
 }
 
 // ================================================================ ASSIGNMENT (izlanish → reja → bo'limlar)
@@ -425,18 +588,38 @@ async function routeResearchSources(req: Request, uid: string) {
   const body = await req.json();
   const topic = String(body.topic ?? "").trim().slice(0, 1000);
   if (!topic) return json({ error: "Mavzuni yozing" }, 400);
-  const c = await cost("research");
-  const sp = await spend(uid, "research", c);
-  if (!sp.ok) return json({ error: sp.error, code: sp.code }, 429);
+  const res = await reserve(uid, "research", 1, body.idem ? String(body.idem).slice(0, 80) : null);
+  if (!res.ok) return limitErr(res);
   try {
     const lang = body.language === "ru" ? "ru" : body.language === "en" ? "en" : "uz";
-    const src = await webResearch(await searchQueries(topic, uid, 3), lang, 9);
-    await logGen({ user_id: uid, kind: "research", provider: "web", model: "bing+wikipedia", status: "ok", prompt: topic, credits: c });
-    return json({ sources: src.map((s) => ({ title: s.title, url: s.url, text: (s.text ?? "").slice(0, 2600) })), credits: sp.credits });
-  } catch (e) { await refund(uid, c); return json({ error: "Izlanish ishlamadi: " + errText(e).slice(0, 200) }, 502); }
+    const school = /maktab|sinf|litsey|kollej/i.test(String(body.level ?? "")) || /sinf/i.test(topic);
+    const rr = await verifiedResearch({ question: `${topic}${body.level ? ` (${body.level} darajasi uchun)` : ""}`, queries: await searchQueries(topic, uid, 3), lang, wanted: 10, school, judge: judgeFor(uid) });
+    const { data: job } = await db.from("jobs").insert({ user_id: uid, kind: "research", status: "generating", stage: "sources", total_units: 1, reservation_id: res.id ?? null, data: { topic, sections_done: 0 } }).select("id").single();
+    await logGen({ user_id: uid, kind: "research", provider: "web", model: "verified", status: "ok", prompt: topic });
+    if (!rr.sources.length) {
+      await release(res);
+      await db.from("jobs").update({ status: "error", error: "no_sources" }).eq("id", job?.id);
+      return json({ sources: [], checked: rr.checked, job_id: null, error: "Bu mavzu bo‘yicha ishonchli va mos manba topilmadi. Mavzuni aniqroq yozib ko‘ring. Limit sarflanmadi.", code: "no_sources" }, 200);
+    }
+    return json({ job_id: job?.id, checked: rr.checked, wanted: 10, sources: rr.sources.map((s) => ({ title: s.title, url: s.url, org: s.org, date: s.date, kind: s.kind, text: (s.text ?? "").slice(0, 2600) })) });
+  } catch (e) { await release(res); return json({ error: "Izlash bosqichida xato. Limit sarflanmadi — qayta urinib ko‘ring.", stage: "search", retry: true }, 502); }
 }
 
-const STYLE_RULES = (simple: boolean) => `YOZISH USLUBI — inson yozgandek:
+/** Assignment yakuni: hamma bo'lim to'liq bo'lsa limit sarflanadi, aks holda rezerv bo'shatiladi. */
+async function routeAssignFinish(req: Request, uid: string) {
+  const body = await req.json();
+  const { data: job } = await db.from("jobs").select("*").eq("id", body.job_id).eq("user_id", uid).single();
+  if (!job) return json({ error: "Ish topilmadi" }, 404);
+  if (["done", "cancelled", "error"].includes(job.status)) return json({ ok: true, status: job.status });
+  const complete = !!body.complete;
+  if (job.reservation_id) { if (complete) await settle({ ok: true, id: job.reservation_id }); else await release({ ok: true, id: job.reservation_id }); }
+  await db.from("jobs").update({ status: complete ? "done" : "error", stage: complete ? "done" : "incomplete", updated_at: new Date().toISOString() }).eq("id", job.id);
+  return json({ ok: true });
+}
+
+const STYLE_RULES = (simple: boolean) => `YOZISH USLUBI — ravon, tabiiy, o'zbek imlosiga mos (soxta "odam yozgan" da'vosisiz):
+- Har bir gap va bo'lim TO'LIQ jumla bilan tugasin; hech qachon gap o'rtasida to'xtamang.
+- Faqat manbalarda bor yoki umumqabul qilingan ilmiy faktlar; shubhali yoki g'aliz iboralar yo'q. Manba fakti ortidan [n] qo'ying.
 - ${simple ? "Oddiy, tushunarli so'zlar. Murakkab atamalarni ishlatsangiz, darhol oddiy tilda tushuntiring. Talaba o'zi yozgandek." : "Akademik, lekin ravon va jonli. Atamalar to'g'ri, gaplar tushunarli."}
 - Gaplar uzunligi har xil bo'lsin. Har paragraf bitta fikr atrofida, 4-7 gap.
 - Misollar, hayotiy holatlar, O'zbekiston kontekstidan namunalar keltiring.
@@ -462,7 +645,13 @@ Tuzilma: Kirish (dolzarblik, maqsad, vazifalar) → 2-4 bob (har birida 2-3 kich
 
 async function routeAssignSection(req: Request, uid: string) {
   const body = await req.json();
-  if (!(await ticketOk(uid, ["research"]))) return json({ error: "Avval izlanishni boshlang" }, 403);
+  let allowed = await ticketOk(uid, ["research"]);
+  if (!allowed && body.assignment_id) {
+    // Bo'limni keyinroq qayta yozdirish (har ishga 10 martagacha)
+    const { data: a } = await db.from("assignments").select("id,regen_count").eq("id", body.assignment_id).eq("user_id", uid).single();
+    if (a && a.regen_count < 10) { allowed = true; await db.from("assignments").update({ regen_count: a.regen_count + 1 }).eq("id", a.id); }
+  }
+  if (!allowed) return json({ error: "Avval izlanishni boshlang" }, 403);
   const sec = body.section ?? {};
   const src: any[] = body.sources ?? [];
   const pr = await profile(uid);
@@ -474,17 +663,39 @@ Oldingi bo'limlar qisqacha: ${String(body.previous ?? "").slice(-1500) || "(bu b
 ${STYLE_RULES(!!body.simple)}
 MANBALAR:
 ${src.map((s, i) => `[${i + 1}] ${s.title}\n${String(s.text ?? "").slice(0, 1600)}`).join("\n\n")}`;
-    for await (const ev of streamChain(await chain(strong), [{ role: "system", content: sys }, { role: "user", content: "Bo'limni yozing." }], { temperature: 0.75, max_tokens: Math.min(6000, (sec.words ?? 400) * 3) }, uid, "assign")) {
+    let text = "";
+    let failed = false;
+    for await (const ev of streamChain(await chain(strong), [{ role: "system", content: sys }, { role: "user", content: "Bo'limni yozing." }], { temperature: 0.7, max_tokens: Math.min(7000, (sec.words ?? 400) * 4) }, uid, "assign")) {
       if (ev.t === "switch" || ev.t === "think") continue;
+      if (ev.t === "delta") text += ev.v;
+      if (ev.t === "error") { failed = true; continue; }
+      if (ev.t === "done") continue;
       send(ev);
     }
+    // Tugallanganlikni tekshirish: gap o'rtasida uzilgan bo'lsa davom ettiriladi (2 martagacha)
+    const complete = (t: string) => /[.!?…»")\]]\s*$/.test(t.trim()) && t.trim().split(/\s+/).length >= Math.min(120, (sec.words ?? 400) * 0.45);
+    for (let k = 0; k < 2 && text.trim() && !complete(text); k++) {
+      send({ t: "status", v: "Bo‘lim yakunlanmoqda…" });
+      try {
+        for await (const ev of streamChain(await chain(strong), [{ role: "system", content: sys }, { role: "user", content: "Bo'limni yozing." }, { role: "assistant", content: text }, { role: "user", content: "Matn uzilib qoldi. Aynan to'xtagan joydan davom ettiring (takrorlamang) va bo'limni to'liq jumla bilan yakunlang." }], { temperature: 0.6, max_tokens: 2500 }, uid, "assign")) {
+          if (ev.t === "delta") { text += ev.v; send(ev); }
+        }
+      } catch { break; }
+    }
+    if (!text.trim() || failed && !complete(text)) { send({ t: "error", stage: "text", error: "Bu bo‘limni yozish bosqichida xato. Shu bo‘limni qayta yozdirishingiz mumkin." }); return; }
+    if (body.job_id) {
+      const { data: j } = await db.from("jobs").select("data").eq("id", body.job_id).eq("user_id", uid).single();
+      if (j) await db.from("jobs").update({ stage: `section ${Number(j.data.sections_done ?? 0) + 1}`, data: { ...j.data, sections_done: Number(j.data.sections_done ?? 0) + 1 }, updated_at: new Date().toISOString() }).eq("id", body.job_id);
+    }
+    send({ t: "done", complete: complete(text) });
   });
 }
 
 // ================================================================ OVOZ
 async function routeTranscribe(req: Request, uid: string) {
-  const sp = await spend(uid, "voice", await cost("voice"));
-  if (!sp.ok) return json({ error: sp.error, code: sp.code }, 429);
+  // Ovoz → matn limitdan yechilmaydi (TZ-25); faqat texnik himoya: daqiqasiga 40 ta
+  const { count } = await db.from("generations").select("id", { count: "exact", head: true }).eq("user_id", uid).eq("kind", "voice").gte("created_at", new Date(Date.now() - 60_000).toISOString());
+  if ((count ?? 0) >= 40) return json({ error: "Juda tez. Bir oz kuting.", code: "rate_minute" }, 429);
   const form = await req.formData();
   const file = form.get("file");
   if (!(file instanceof File)) return json({ error: "Audio fayl yo'q" }, 400);
@@ -542,18 +753,14 @@ async function routeCloneTts(req: Request, uid: string) {
   if (!base) return json({ error: "Ovoz klonlash serveri hali ulanmagan (admin Colab URL'ni kiritishi kerak).", code: "clone_off" }, 503);
   const { data: v } = await db.from("voices").select("audio_url,ref_text").eq("id", body.voice_id).eq("user_id", uid).single();
   if (!v) return json({ error: "Ovoz namunasi topilmadi" }, 404);
-  const c = await cost("clone_tts");
-  const ch = await charge(uid, c);
-  if (!ch.ok) return json({ error: ch.error, code: ch.code }, 402);
   const t = withTimeout(120_000);
   try {
     const r = await fetch(`${base}/tts`, { method: "POST", signal: t.signal, headers: { "Content-Type": "application/json", "bypass-tunnel-reminder": "true" }, body: JSON.stringify({ ref_audio_url: v.audio_url, ref_text: v.ref_text, text: String(body.text ?? "").slice(0, 1500), speed: body.speed ?? 1 }) });
     if (!r.ok) throw new Error(`clone ${r.status}: ${(await r.text()).slice(0, 200)}`);
     const bytes = new Uint8Array(await r.arrayBuffer());
-    await logGen({ user_id: uid, kind: "voice", provider: "colab", model: "f5-tts", status: "ok", credits: c });
-    return json({ audio_base64: bytesToB64(bytes), mime: r.headers.get("content-type") ?? "audio/wav", credits: ch.credits });
+    await logGen({ user_id: uid, kind: "voice", provider: "colab", model: "f5-tts", status: "ok" });
+    return json({ audio_base64: bytesToB64(bytes), mime: r.headers.get("content-type") ?? "audio/wav" });
   } catch (e) {
-    await refund(uid, c);
     await logGen({ user_id: uid, kind: "voice", provider: "colab", model: "f5-tts", status: "error", error: errText(e) });
     return json({ error: "Klon ovoz serveri javob bermadi. Oddiy ovoz ishlatiladi.", code: "clone_off" }, 502);
   } finally { t.done(); }
@@ -647,6 +854,21 @@ Deno.serve(async (req) => {
       if (data?.value !== st) return json({ error: "forbidden" }, 403);
       if (route === "health") return await routeHealth();
       if (route === "seed-explore") return await routeSeedExplore(req);
+      const { data: adm } = await db.from("profiles").select("id").eq("role", "admin").limit(1).single();
+      if (route === "clip-test") {
+        const b = await req.json();
+        try {
+          const img = b.image_url ?? (await makeImage(adm!.id, b.keyframe ?? "Registan square in Samarkand at sunset, three madrasas with blue domes, cinematic still", b.aspect ?? "16:9", "video_asset")).url;
+          const t0 = Date.now();
+          const c = await generateClip(adm!.id, { prompt: b.prompt ?? "slow cinematic dolly in, birds flying, warm light", image_url: img, duration: b.duration ?? 5, aspect: b.aspect ?? "16:9" });
+          return json({ ok: true, ...c, image: img, ms: Date.now() - t0 });
+        } catch (e) { return json({ ok: false, error: errText(e) }); }
+      }
+      if (route === "research-test") {
+        const b = await req.json();
+        const rr = await verifiedResearch({ question: b.q, queries: await searchQueries(b.q, adm!.id, 3), lang: "uz", wanted: 10, school: !!b.school, judge: judgeFor(adm!.id) });
+        return json({ checked: rr.checked, rejected: rr.rejected, sources: rr.sources.map((x) => ({ t: x.title.slice(0, 80), u: x.url, k: x.kind })) });
+      }
       return json({ error: "?" }, 404);
     }
     const user = await getUser(req);
@@ -660,10 +882,22 @@ Deno.serve(async (req) => {
       case "video-questions": return await routeVideoQuestions(req, user.id);
       case "slides-stream": return await routeSlidesStream(req, user.id);
       case "motion-script": return await routeMotionScript(req, user.id);
-      case "video": return await routeVideo(req, user.id);
+      case "video-plan": return await routeVideoPlan(req, user.id);
+      case "video-shot": return await routeVideoShot(req, user.id);
+      case "video-finish": return await routeVideoFinish(req, user.id);
       case "research-sources": return await routeResearchSources(req, user.id);
       case "assign-outline": return await routeAssignOutline(req, user.id);
       case "assign-section": return await routeAssignSection(req, user.id);
+      case "assign-finish": return await routeAssignFinish(req, user.id);
+      case "job-cancel": {
+        const b = await req.json();
+        const { data: job } = await db.from("jobs").select("*").eq("id", b.job_id).eq("user_id", user.id).single();
+        if (!job) return json({ error: "Ish topilmadi" }, 404);
+        if (job.kind === "video") return await routeVideoFinish(new Request(req.url, { method: "POST", body: JSON.stringify({ job_id: job.id, cancel: true }) }), user.id);
+        if (job.reservation_id && !["done", "cancelled"].includes(job.status)) await release({ ok: true, id: job.reservation_id });
+        await db.from("jobs").update({ status: "cancelled", stage: "cancelled", updated_at: new Date().toISOString() }).eq("id", job.id);
+        return json({ ok: true });
+      }
       case "transcribe": return await routeTranscribe(req, user.id);
       case "tts": return await routeTts(req, user.id);
       case "clone-tts": return await routeCloneTts(req, user.id);

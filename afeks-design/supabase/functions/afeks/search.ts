@@ -82,3 +82,48 @@ export async function webResearch(queries: string[], lang = "uz", maxSources = 8
   top.forEach((s, i) => { s.text = texts[i] || s.snippet || ""; });
   return results.filter((s) => (s.text ?? "").length > 120).slice(0, maxSources);
 }
+
+// ================================================================ Tekshirilgan manbalar (TZ-01, TZ-15, TZ-24)
+const BAD = /porn|xxx|sex|xvideo|hentai|escort|casino|1xbet|mostbet|melbet|bet365|betting|gambl|slots?\b|dating|onlyfans|torrent|crack|keygen|warez|nsfw|adult/i;
+const SPAMMY = /pinterest\.|facebook\.com|instagram\.com|tiktok\.com|vk\.com\/|ok\.ru|youtube\.com\/shorts|t\.me\/|quora\.com\/profile/i;
+export type Checked = Source & { org?: string; date?: string; kind?: string };
+export type ResearchResult = { sources: Checked[]; checked: number; wanted: number; rejected: number };
+/** Nomzodlarni yig'adi, sahifani o'qiydi, AI hakam bilan mavzuga moslik/xavfsizlikni tekshiradi. judge — JSON qaytaruvchi LLM chaqiruvi. */
+export async function verifiedResearch(opts: { question: string; queries: string[]; lang?: string; wanted?: number; school?: boolean; judge: (prompt: string) => Promise<string> }): Promise<ResearchResult> {
+  const wanted = opts.wanted ?? 10;
+  const seen = new Set<string>();
+  const cands: Checked[] = [];
+  const add = (s: Checked) => {
+    if (!s.url || BAD.test(s.url) || BAD.test(s.title) || SPAMMY.test(s.url)) return;
+    const k = s.url.replace(/^https?:\/\/(www\.)?/, "").replace(/[#?].*$/, "").replace(/\/$/, "").toLowerCase();
+    if (seen.has(k)) return;
+    seen.add(k); cands.push(s);
+  };
+  const langs = [...new Set([opts.lang ?? "uz", "en"])];
+  const bing = await Promise.allSettled(opts.queries.slice(0, 4).map((q, i) => bingSearch(q, i === 0 ? (opts.lang ?? "uz") : /[a-z]/i.test(q) && !/[ʻ‘’']/.test(q) ? "en" : (opts.lang ?? "uz"), 8)));
+  const wikis = await Promise.allSettled(langs.map((L) => wikiSearch(opts.queries[0], L, 2)));
+  for (const w of wikis) if (w.status === "fulfilled") for (const s of w.value) add(s);
+  for (const b of bing) if (b.status === "fulfilled") for (const s of b.value) add(s);
+  const pool = cands.slice(0, 22);
+  const texts = await Promise.all(pool.map((s) => (s.text ? Promise.resolve(s.text) : fetchPage(s.url, 4500))));
+  pool.forEach((s, i) => { s.text = texts[i] || ""; });
+  const readable = pool.filter((s) => (s.text ?? "").length > 300 && !BAD.test((s.text ?? "").slice(0, 3000)));
+  if (!readable.length) return { sources: [], checked: 0, wanted, rejected: pool.length };
+  // AI hakam: mavzuga aloqadorlik, yoshga moslik, manba turi, takror
+  let verdict: any[] = [];
+  try {
+    const raw = await opts.judge(`Savol/mavzu: "${opts.question}"
+${opts.school ? "Auditoriya: maktab o'quvchisi — yoshga nomunosib, reklama, qimor, kattalar uchun sahifalar QAT'IY rad etiladi." : ""}
+Har bir sahifani tekshiring: matni shu savolga BEVOSITA aloqadormi (faqat bir xil so'z uchrashi yetmaydi), xavfsizmi, qanday manba (official = davlat/rasmiy idora, primary = ilmiy maqola/tadqiqot/xalqaro tashkilot, encyclopedia, edu, news, other), tashkilot/muallif nomi va sana (bo'lsa). Bir xil xabarning ko'chirmasi bo'lsa duplicate=true.
+Faqat JSON: {"items":[{"i":0,"relevant":true,"safe":true,"kind":"official","org":"...","date":"YYYY-MM-DD yoki bo'sh","duplicate":false}]}
+
+${readable.map((s, i) => `#${i} ${s.title}\nURL: ${s.url}\n${(s.text ?? "").slice(0, 700)}`).join("\n\n")}`);
+    const j = JSON.parse(raw.slice(raw.indexOf("{"), raw.lastIndexOf("}") + 1));
+    verdict = j.items ?? [];
+  } catch { verdict = readable.map((_, i) => ({ i, relevant: i < 4, safe: true, kind: "other" })); }
+  const rank: Record<string, number> = { official: 0, primary: 1, edu: 2, encyclopedia: 3, news: 4, other: 5 };
+  const ok = verdict.filter((v) => v && v.relevant && v.safe && !v.duplicate && readable[v.i])
+    .sort((a, b) => (rank[a.kind] ?? 5) - (rank[b.kind] ?? 5))
+    .map((v) => ({ ...readable[v.i], kind: v.kind, org: v.org || undefined, date: v.date || undefined }));
+  return { sources: ok.slice(0, wanted), checked: readable.length, wanted, rejected: readable.length - ok.length };
+}

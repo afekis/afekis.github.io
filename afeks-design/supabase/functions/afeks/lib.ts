@@ -41,6 +41,7 @@ export const LAST_RESORT: Step = { provider: "pollinations", model: "openai" };
 export function hasKey(provider: string) {
   if (["colab", "cloudflare", "web"].includes(provider)) return true;
   if (provider === "hf-video") return !!env("HF_TOKEN");
+  if (provider === "hf-space") return true;
   if (provider === "openrouter-video") return !!env("OPENROUTER_API_KEY");
   const p = OPENAI_COMPAT[provider];
   if (p) return !!env(p.key);
@@ -91,14 +92,42 @@ export async function profile(uid: string) {
   return data ?? { role: "user", plan: "free", credits: 0, settings: {} };
 }
 
-export async function spend(uid: string, kind: string, c: number) {
-  const { data, error } = await db.rpc("afeks_spend", { p_user: uid, p_kind: kind, p_cost: c });
-  if (error) return { ok: false, error: error.message } as any;
-  return data as { ok: boolean; error?: string; code?: string; plan?: string; credits?: number };
+// ---------------------------------------------------------------- 6 soat / 7 kun limitlari (TZ-04)
+const tkTime = (iso?: string | null) => {
+  if (!iso) return "";
+  const d = new Date(iso);
+  const same = d.toDateString() === new Date().toDateString();
+  return new Intl.DateTimeFormat("uz-UZ", { timeZone: "Asia/Tashkent", hour: "2-digit", minute: "2-digit", ...(same ? {} : { day: "numeric", month: "long" }) }).format(d) + " (Toshkent vaqti)";
+};
+const fmtN = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(1));
+export function limitMessage(r: any) {
+  const st = r.state ?? {};
+  if (r.code === "limit_h6" || r.code === "limit_d7") {
+    const h6 = r.code === "limit_h6";
+    const lim = Number(h6 ? st.h6 : st.d7), used = Number(h6 ? st.used_h6 : st.used_d7);
+    const left = Math.max(0, lim - used);
+    return `${st.label ?? "Bu amal"}: ${h6 ? "so‘nggi 6 soatlik" : "so‘nggi 7 kunlik"} limit yetdi — ${fmtN(used)}/${fmtN(lim)} ${st.unit ?? ""} ishlatilgan, qoldi ${fmtN(left)}, bu ish uchun ${fmtN(Number(r.need))} kerak. Joy ${tkTime(h6 ? st.next_h6 : st.next_d7)} dan bo‘shay boshlaydi.`;
+  }
+  return r.error ?? "Limit tekshiruvi ishlamadi";
 }
-export async function refund(uid: string, c: number) {
-  if (c > 0) await db.rpc("afeks_refund", { p_user: uid, p_cost: c });
+export type Reservation = { ok: boolean; id?: string; error?: string; code?: string; state?: any; duplicate?: boolean };
+/** Ish boshida maksimal birlikni rezerv qiladi. */
+export async function reserve(uid: string, feature: string, units: number, idem?: string | null, job?: string | null): Promise<Reservation> {
+  if (units <= 0) return { ok: true };
+  const { data, error } = await db.rpc("afeks_reserve", { p_user: uid, p_feature: feature, p_units: units, p_idem: idem ?? null, p_job: job ?? null });
+  if (error) return { ok: false, error: "Limit hisobi vaqtincha ishlamadi. Qayta urinib ko‘ring.", code: "server" };
+  const r = data as Reservation;
+  if (!r.ok) return { ...r, error: limitMessage(r) };
+  return r;
 }
+/** Faqat yetkazilgan qism sarf bo'ladi. */
+export async function settle(r: Reservation | undefined, units?: number) {
+  if (r?.id) await db.rpc("afeks_settle", { p_id: r.id, p_units: units ?? null });
+}
+export async function release(r: Reservation | undefined) {
+  if (r?.id) await db.rpc("afeks_release", { p_id: r.id });
+}
+export const limitStatus = (code?: string) => (code === "plan" ? 403 : code === "server" ? 503 : 429);
 
 export async function logGen(g: {
   user_id?: string | null; kind: string; provider?: string; model?: string; status: "ok" | "error";
