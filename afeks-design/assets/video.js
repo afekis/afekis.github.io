@@ -410,7 +410,14 @@ async function runJob(out, jobId, gal) {
     if (i > 0) { const prev = shots[i - 1]; if (!prev.url) throw new Error("Oldingi kadr tayyor emas"); stage.textContent = `Kadr ${i + 1}: oldingi kadrning oxirgi tasviri olinmoqda…`; image = await lastFrame(prev.url); }
     stage.textContent = `Kadr ${i + 1}/${shots.length} yaratilmoqda (GPU navbati, ~1 daqiqa)…`;
     try {
-      const d = await api("video-shot", { job_id: jobId, shot: i, image_url: image, prompt: shots[i].prompt });
+      let d = await api("video-shot", { job_id: jobId, shot: i, image_url: image, prompt: shots[i].prompt });
+      // O'z GPU serverimiz (Colab) uzun ishlaydi: tayyor bo'lguncha so'rab turamiz
+      for (let k = 0; d.pending && k < 120; k++) {
+        stage.textContent = `Kadr ${i + 1}/${shots.length}: GPU serverda tayyorlanmoqda… (${Math.round((k + 1) * 1.8)} daqiqa)`;
+        await new Promise((r) => setTimeout(r, 8000));
+        d = await api("video-shot", { job_id: jobId, shot: i });
+      }
+      if (d.pending) throw new Error("GPU server juda uzoq ishladi. Shu kadrni keyinroq qayta yarating.");
       shots[i] = { ...shots[i], status: "done", url: d.url };
       c.st.className = "badge ok"; c.st.textContent = "tayyor";
       c.media.replaceChildren(h("video", { src: d.url, muted: true, loop: true, autoplay: true, playsInline: true }));

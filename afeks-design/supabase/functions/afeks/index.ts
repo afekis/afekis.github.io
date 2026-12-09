@@ -179,7 +179,14 @@ async function makeImage(uid: string | null, prompt: string, aspect: string, kin
     try {
       let bytes: Uint8Array | null = null;
       let type = "image/jpeg";
-      if (step.provider === "hf-space") {
+      if (step.provider === "colab-image") {
+        const base = String(s.colab_url ?? "").trim().replace(/\/$/, "");
+        if (!base) continue;
+        const r = await fetch(`${base}/image`, { method: "POST", signal: t.signal, headers: colabHeaders(), body: JSON.stringify({ prompt, width: Math.min(w, 1344), height: Math.min(h, 1344) }) });
+        if (!r.ok) throw new Error(`colab-image ${r.status}: ${(await r.text()).slice(0, 160)}`);
+        type = r.headers.get("content-type") ?? "image/png";
+        bytes = new Uint8Array(await r.arrayBuffer());
+      } else if (step.provider === "hf-space") {
         // Hugging Face Space (ZeroGPU): "space|api|flux"
         const [space, api, tpl] = step.model.split("|");
         const fw = Math.round(Math.min(w, 1344) / 32) * 32, fh = Math.round(Math.min(h, 1344) / 32) * 32;
@@ -458,7 +465,9 @@ async function gradioOnce(space: string, api: string, data: unknown[], signal: A
 }
 
 /** Bitta video klip (≤5 s Wan / ≤8 s LTX). o.image_url — boshlang'ich kadr (sahnalar izchilligi uchun). */
-async function generateClip(uid: string, o: { prompt: string; image_url?: string | null; duration: number; aspect: string }) {
+const colabHeaders = () => ({ "Content-Type": "application/json", "bypass-tunnel-reminder": "true", ...(env("COLAB_KEY") ? { "X-Colab-Key": env("COLAB_KEY") } : {}) });
+
+async function generateClip(uid: string, o: { prompt: string; image_url?: string | null; duration: number; aspect: string; remote_id?: string | null }) {
   const s = await settings();
   const duration = Math.min(Math.max(o.duration, 1), 8);
   const prompt = o.prompt;
@@ -487,11 +496,26 @@ async function generateClip(uid: string, o: { prompt: string; image_url?: string
       } else       if (step.provider === "colab") {
         const base = String(s.colab_url ?? "").trim().replace(/\/$/, "");
         if (!base) continue;
-        const r = await fetch(`${base}/generate`, { method: "POST", signal: t.signal, headers: { "Content-Type": "application/json", "bypass-tunnel-reminder": "true" }, body: JSON.stringify({ prompt: prompt, image_url: o.image_url ?? null, duration }) });
-        if (!r.ok) throw new Error(`colab ${r.status}`);
-        type = r.headers.get("content-type") ?? type;
-        if (type.includes("json")) { const d = await r.json(); if (d.video_base64) bytes = b64ToBytes(d.video_base64); else if (d.url) { const rr = await fetch(d.url); bytes = new Uint8Array(await rr.arrayBuffer()); type = "video/mp4"; } }
-        else bytes = new Uint8Array(await r.arrayBuffer());
+        // Asinxron: /generate → {id}; /result/{id} → JSON holat yoki tayyor mp4. Tunnel 100 s dan uzun so'rovni uzadi.
+        let rid = o.remote_id ?? null;
+        if (!rid) {
+          const r = await fetch(`${base}/generate`, { method: "POST", signal: t.signal, headers: colabHeaders(), body: JSON.stringify({ prompt, image_url: o.image_url ?? null, duration, aspect: o.aspect, async: true }) });
+          if (!r.ok) throw new Error(`colab ${r.status}: ${(await r.text()).slice(0, 160)}`);
+          const d = await r.json();
+          if (!d.id) throw new Error("colab: ish id qaytmadi");
+          rid = String(d.id);
+        }
+        const until = Date.now() + 100_000;
+        while (Date.now() < until && !bytes) {
+          const r = await fetch(`${base}/result/${rid}`, { headers: colabHeaders(), signal: t.signal });
+          const ct = r.headers.get("content-type") ?? "";
+          if (r.ok && ct.startsWith("video/")) { bytes = new Uint8Array(await r.arrayBuffer()); type = ct; secs = Number(r.headers.get("x-seconds")) || duration; break; }
+          const d = await r.json().catch(() => ({}));
+          if (r.status === 404) { rid = null; throw new Error("colab: ish topilmadi (server qayta ishga tushgan)"); }
+          if (d.status === "error") throw new Error("colab: " + String(d.error ?? "xato").slice(0, 200));
+          await new Promise((res) => setTimeout(res, 5000));
+        }
+        if (!bytes) throw Object.assign(new Error("colab: hali tayyorlanmoqda"), { pending: rid });
       } else if (step.provider === "pollinations") {
         let u = `https://gen.pollinations.ai/image/${encodeURIComponent(prompt)}?model=${encodeURIComponent(step.model)}&duration=${duration}&aspectRatio=${encodeURIComponent(o.aspect ?? "16:9")}&nologo=true`;
         if (o.image_url) u += `&image=${encodeURIComponent(o.image_url)}`;
@@ -537,6 +561,7 @@ async function generateClip(uid: string, o: { prompt: string; image_url?: string
       await logGen({ user_id: uid, kind: "video_shot", provider: step.provider, model: step.model.split("|")[0], status: "ok", prompt, result_url: url, duration_ms: Date.now() - t0 });
       return { url, seconds: secs, provider: step.provider };
     } catch (e) {
+      if ((e as any).pending) throw e;
       errors.push(`${step.provider}: ${errText(e).slice(0, 120)}`);
       await logGen({ user_id: uid, kind: "video_shot", provider: step.provider, model: step.model.split("|")[0], status: "error", prompt, error: errText(e), duration_ms: Date.now() - t0 });
     } finally { t.done(); }
@@ -591,31 +616,37 @@ async function routeVideoShot(req: Request, uid: string) {
   const shots = job.data.shots ?? [];
   const shot = shots[i];
   if (!shot) return json({ error: "Kadr topilmadi" }, 400);
-  if (Number(shot.tries ?? 0) >= 4) return json({ error: "Bu kadr uchun urinishlar tugadi", code: "tries" }, 429);
-  if (typeof body.prompt === "string" && body.prompt.trim()) shot.prompt = body.prompt.trim().slice(0, 900);
-  let image = body.image_url ? String(body.image_url) : null;
+  const resuming = !!shot.remote_id && shot.status === "rendering";
+  if (!resuming && Number(shot.tries ?? 0) >= 4) return json({ error: "Bu kadr uchun urinishlar tugadi", code: "tries" }, 429);
+  if (!resuming && typeof body.prompt === "string" && body.prompt.trim()) shot.prompt = body.prompt.trim().slice(0, 900);
+  let image = resuming ? (shot.start_image ?? null) : body.image_url ? String(body.image_url) : null;
   if (image && !image.startsWith(env("SUPABASE_URL") ?? "https://")) image = null;
-  shot.tries = Number(shot.tries ?? 0) + 1;
+  if (!resuming) shot.tries = Number(shot.tries ?? 0) + 1;
   shot.status = "generating";
   await db.from("jobs").update({ stage: `shot ${i + 1}/${shots.length}`, data: { ...job.data, shots }, updated_at: new Date().toISOString() }).eq("id", job.id);
   try {
-    if (!image) {
+    if (!image && !resuming) {
       // Boshlang'ich kadr chizilmasa ham to'xtamaymiz: matndan-video (LTX) yo'liga o'tamiz.
       try {
         const k = await makeImage(uid, `${job.data.plan?.keyframe ?? shot.prompt}. ${job.data.plan?.bible ?? ""}`.slice(0, 1400), job.data.aspect ?? "16:9", "video_asset");
         image = k.url;
       } catch (e) { console.warn("keyframe failed, text-to-video", errText(e)); image = null; }
     }
-    const clip = await generateClip(uid, { prompt: shot.prompt, image_url: image, duration: Number(job.data.seconds_per_shot ?? 5), aspect: job.data.aspect ?? "16:9" });
+    const clip = await generateClip(uid, { prompt: shot.prompt, image_url: image, duration: Number(job.data.seconds_per_shot ?? 5), aspect: job.data.aspect ?? "16:9", remote_id: resuming ? shot.remote_id : null });
     const { data: fresh } = await db.from("jobs").select("data,status").eq("id", job.id).single();
     const fs = fresh?.data?.shots ?? shots;
-    fs[i] = { ...fs[i], status: "done", url: clip.url, seconds: clip.seconds, start_image: image, error: null };
+    fs[i] = { ...fs[i], status: "done", url: clip.url, seconds: clip.seconds, start_image: image, error: null, remote_id: null };
     await db.from("jobs").update({ data: { ...fresh?.data, shots: fs }, done_units: fs.filter((x: any) => x.status === "done").reduce((a: number, x: any) => a + Number(job.data.seconds_per_shot ?? 5), 0), updated_at: new Date().toISOString() }).eq("id", job.id);
     return json({ url: clip.url, seconds: clip.seconds, start_image: image });
   } catch (e) {
     const { data: fresh } = await db.from("jobs").select("data").eq("id", job.id).single();
     const fs = fresh?.data?.shots ?? shots;
-    fs[i] = { ...fs[i], status: "error", error: errText(e).slice(0, 300) };
+    if ((e as any).pending) {
+      fs[i] = { ...fs[i], status: "rendering", remote_id: (e as any).pending, start_image: image, error: null };
+      await db.from("jobs").update({ data: { ...fresh?.data, shots: fs }, updated_at: new Date().toISOString() }).eq("id", job.id);
+      return json({ pending: true, shot: i }, 202);
+    }
+    fs[i] = { ...fs[i], status: "error", error: errText(e).slice(0, 300), remote_id: null };
     await db.from("jobs").update({ data: { ...fresh?.data, shots: fs }, updated_at: new Date().toISOString() }).eq("id", job.id);
     const quota = /quota|ZeroGPU|GPU task aborted|exceeded/i.test(errText(e));
     return json({ error: quota ? "Video GPU serverining kunlik bepul kvotasi tugadi yoki band. Shu kadrni keyinroq qayta yaratish mumkin — ish saqlangan." : "Video kadrini yaratish bosqichida xato. Shu kadrni qayta yaratishingiz mumkin — ish saqlangan.", stage: "render", retry: true, shot: i }, 502);

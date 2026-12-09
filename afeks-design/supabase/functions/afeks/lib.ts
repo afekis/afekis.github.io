@@ -64,7 +64,7 @@ export const isCool = (key: string) => (COOL.get(key) ?? 0) > Date.now();
 export const LAST_RESORT: Step = { provider: "pollinations", model: "openai" };
 
 export function hasKey(provider: string) {
-  if (["colab", "cloudflare", "web"].includes(provider)) return true;
+  if (["colab", "colab-image", "cloudflare", "web"].includes(provider)) return true;
   if (provider === "hf-video") return !!env("HF_TOKEN");
   if (provider === "hf-space") return true;
   if (provider === "gemini-image") return !!env("GEMINI_API_KEY");
