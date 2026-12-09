@@ -108,7 +108,7 @@ const Concept: React.FC<{ s: StudyScene; c: C }> = ({ s, c }) => {
 
 const Formula: React.FC<{ s: StudyScene; c: C }> = ({ s, c }) => {
   const { u, sp, f } = useS();
-  const fm = String(s.formula ?? "");
+  const fm = String(s.formula ?? "").replace(/\^2/g, "²").replace(/\^3/g, "³");
   const shown = Math.round(interpolate(f, [6, 6 + fm.length * 1.6], [0, fm.length], clamp));
   return (
     <AbsoluteFill style={{ padding: "7% 8%", justifyContent: "center", alignItems: "center", textAlign: "center" }}>

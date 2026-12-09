@@ -737,15 +737,22 @@ Quyidagi maqola asosida FAQAT JSON qaytaring:
 "curator":{"questions":["chuqur savol 1 (nega/qanday — yodlab emas, tushunib javob beriladigan)","chuqur savol 2 (bog'liqlik yoki qo'llash)"],"explain_task":"mavzuni o'z so'zlaringiz bilan qanday tushuntirish kerakligi haqida 1 gapli topshiriq"},
 "test":[{"type":"oddiy","q":"...","options":["A","B","C","D"],"answer":0,"why":"nega to'g'ri, boshqalari nega xato"},{"type":"vaziyatli","q":"real vaziyat tasviri + savol","options":[...],"answer":2,"why":"..."},{"type":"xato_topish","q":"Quyidagi fikr/yechimdagi xatoni toping: ...","options":[...],"answer":1,"why":"..."},{"type":"oddiy|vaziyatli|xato_topish","q":"...","options":[...],"answer":3,"why":"..."}]}
 VIDEO QOIDALARI: umumiy ~${secs} soniya (sahnalar duration yig'indisi), 7-11 sahna; birinchisi intro, oxirgisi summary, o'rtada kamida bitta quiz; murakkab joylarni flow/cycle/compare/formula bilan vizual tushuntiring; jarayon → flow yoki cycle; har sahnaga mos type tanlang.
-Diktor matni sahna vaqtiga sig'sin (~2,2 so'z/soniya), ravon o'zbekcha, qisqartmalar so'z bilan.
+DIKTOR MATNI — darsning asosiy qismi: har sahnada 2-4 to'liq gap (15-35 so'z), ekrandagi narsani tushuntiradi, o'quvchiga murojaat qiladi; jami ~${Math.round(secs * 2.2)} so'z. Ravon o'zbekcha, formulani so'z bilan o'qing ("a kvadrat qo'shuv b kvadrat"), qisqartmalar so'z bilan.
+summary sahnasida items — 3-4 ta asosiy xulosa.
 TEST: aynan 4 ta savol; kamida bittadan oddiy, vaziyatli va xato_topish; to'g'ri javob o'rni har xil bo'lsin; faqat maqoladagi bilimga tayaning.` },
     { role: "user", content: art },
   ], { json: true, max_tokens: 7000, temperature: 0.5, timeout: 90_000 }, uid, "study");
   let B: any;
   try { B = parseJsonLoose(r.content); } catch { return json({ error: "Video ssenariy tuzilmadi, qayta urinib ko'ring.", stage: "study", retry: true }, 502); }
   const scenes = (B.video?.scenes ?? []).filter((x: any) => SCENE_TYPES.includes(x.type)).slice(0, 12).map((x: any) => ({ ...x, duration: Math.min(Math.max(Number(x.duration) || 8, 4), 20), items: Array.isArray(x.items) ? x.items.slice(0, 6).map(String) : undefined }));
-  const sum = scenes.reduce((a: number, x: any) => a + x.duration, 0) || 1;
-  scenes.forEach((x: any) => (x.duration = Math.round((x.duration / sum) * secs * 10) / 10));
+  // Davomiylik diktor matniga moslanadi (~2,3 so'z/soniya): jim turib qoladigan uzun sahna bo'lmasin
+  const MIN: Record<string, number> = { intro: 5, quiz: 7, formula: 6, flow: 7, cycle: 7, summary: 6 };
+  scenes.forEach((x: any) => {
+    const w = String(x.narration ?? "").split(/\s+/).filter(Boolean).length;
+    x.duration = Math.round(Math.min(18, Math.max(MIN[x.type] ?? 5, w / 2.3 + 1.5)) * 10) / 10;
+    if (x.type === "summary" && !(x.items?.length)) x.items = String(x.text ?? "").split(/(?<=[.!?])\s+/).filter(Boolean).slice(0, 4);
+    if (x.formula) x.formula = String(x.formula).replace(/\^2/g, "²").replace(/\^3/g, "³").replace(/\*/g, "·");
+  });
   const test = (B.test ?? []).filter((q: any) => q?.q && Array.isArray(q.options) && q.options.length >= 3).slice(0, 4)
     .map((q: any) => ({ type: ["oddiy", "vaziyatli", "xato_topish"].includes(q.type) ? q.type : "oddiy", q: String(q.q), options: q.options.slice(0, 5).map(String), answer: Math.min(Math.max(Number(q.answer) || 0, 0), q.options.length - 1), why: String(q.why ?? "") }));
   if (scenes.length < 3 || test.length < 4 || !(B.curator?.questions?.length >= 2)) return json({ error: "Dars to'liq tuzilmadi, qayta urinib ko'ring.", stage: "study", retry: true }, 502);
