@@ -10,6 +10,8 @@ import { onboarding } from "./onboarding.js";
 import { assignmentsView } from "./assign.js";
 import { settingsView } from "./settings.js";
 import { notifications } from "./notify.js";
+import { studyView } from "./study.js";
+import { splash } from "./core.js";
 
 applyTheme();
 
@@ -38,6 +40,7 @@ route(/^\/slides(?:\/([\w-]+))?$/, authed((id) => slidesStudio(id)));
 route(/^\/assignments(?:\/([\w-]+))?$/, authed((id) => assignmentsView(id)));
 route(/^\/settings(?:\/([\w-]+))?$/, authed((t) => settingsView(t ?? "general")));
 route(/^\/admin(?:\/(\w+))?$/, () => go("/app"));
+route(/^\/study$/, authed(() => studyView()));
 
 async function onSession(session) {
   state.session = session;
@@ -81,3 +84,13 @@ document.addEventListener("keydown", (e) => {
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", applyTheme);
 
 boot().catch((e) => { console.error(e); toast("Yuklashda xato: " + e.message, "bad"); });
+
+// Birinchi tashrifda to'liq logo animatsiyasi (ichki navigatsiyada qayta chiqmaydi)
+splash();
+// Boshqa tabda promo/tarif o'zgarsa — shu tab ham yangilanadi (TZ-05)
+addEventListener("storage", async (e) => {
+  if (e.key !== "afeks-plan-ping" || !state.user) return;
+  const { loadProfile } = await import("./core.js");
+  const { renderSidebar } = await import("./shell.js");
+  await loadProfile(); renderSidebar();
+});

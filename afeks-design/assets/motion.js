@@ -50,7 +50,10 @@ export async function renderMotion({ scenes, theme = {}, aspect = "16:9", withVo
     }
     audios.push(buf);
   }
-  const durs = scenes.map((s, i) => Math.max(Number(s.duration) || 3.5, audios[i] ? audios[i].duration + 0.7 : String(s.narration || s.text || s.title).split(/\s+/).length / 2.6 + 1.6));
+  // Aniq davomiylik (TZ-07): sahna vaqti ssenariyda belgilangan bo'lsa aynan shu ishlatiladi; ovoz sig'masa biroz tezlashtiriladi
+  const exact = scenes.every((s) => Number(s.duration) > 0);
+  const durs = scenes.map((s, i) => exact ? Number(s.duration) : Math.max(Number(s.duration) || 3.5, audios[i] ? audios[i].duration + 0.7 : String(s.narration || s.text || s.title).split(/\s+/).length / 2.6 + 1.6));
+  const rates = audios.map((a, i) => (a ? Math.min(1.3, Math.max(1, a.duration / Math.max(0.5, durs[i] - 0.45))) : 1));
   const total = durs.reduce((a, b) => a + b, 0);
   const ctx = canvas.getContext("2d");
   const stream = new MediaStream([...canvas.captureStream(30).getVideoTracks(), ...dest.stream.getAudioTracks()]);
@@ -242,7 +245,7 @@ export async function renderMotion({ scenes, theme = {}, aspect = "16:9", withVo
   };
 
   for (let i = 0; i < scenes.length; i++) {
-    if (audios[i]) { const src = ac.createBufferSource(); src.buffer = audios[i]; src.connect(dest); src.start(ac.currentTime + 0.35); }
+    if (audios[i]) { const src = ac.createBufferSource(); src.buffer = audios[i]; src.playbackRate.value = rates[i]; src.connect(dest); src.start(ac.currentTime + 0.3); src.stop(ac.currentTime + Math.max(0.4, durs[i] - 0.05)); }
     const t0 = performance.now();
     await new Promise((res) => {
       const tick = () => {

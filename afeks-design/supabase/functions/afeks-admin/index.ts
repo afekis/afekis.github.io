@@ -213,7 +213,7 @@ const A: Record<string, H> = {
   async promos() { const { data } = await db.from("promo_codes").select("*").order("created_at", { ascending: false }); return json(data ?? []); },
   async "promo-save"(b) {
     const row: Record<string, unknown> = {};
-    for (const k of ["code", "credits", "plan", "plan_days", "max_uses", "starts_at", "expires_at", "active", "note"]) if (k in b) row[k] = b[k] === "" ? null : b[k];
+    for (const k of ["code", "credits", "plan", "plan_days", "max_uses", "starts_at", "expires_at", "active", "note", "bonus_feature", "bonus_units", "bonus_days"]) if (k in b) row[k] = b[k] === "" ? null : b[k];
     if (row.code) row.code = String(row.code).toUpperCase().trim();
     const r = b.id ? await db.from("promo_codes").update(row).eq("id", b.id) : await db.from("promo_codes").insert(row);
     return r.error ? json({ error: r.error.message }, 400) : json({ ok: true });

@@ -1,5 +1,5 @@
 // Sozlamalar — Claude uslubida: chap menyu, aniq izohlar, darhol saqlanadi
-import { h, icon, state, sb, toast, saveSettings, loadProfile, speech, fmtDate, go, VOICES, Recorder, PLAN_NAME, planOf, displayName, modal } from "./core.js";
+import { h, icon, state, sb, toast, saveSettings, loadProfile, speech, fmtDate, fmtLocal, myUsage, go, VOICES, Recorder, PLAN_NAME, planOf, displayName, modal } from "./core.js";
 import { shell, MODELS, renderSidebar } from "./shell.js";
 
 const TABS = [["general", "Umumiy", "settings"], ["model", "Model", "star"], ["voice", "Ovoz", "speaker"], ["billing", "Tarif va to‘lov", "gift"], ["usage", "Foydalanish", "bolt"], ["privacy", "Maxfiylik", "shield"], ["security", "Xavfsizlik", "shield"], ["keys", "Tugmalar", "code"]];
@@ -67,87 +67,75 @@ export async function settingsView(tab = "general") {
     const rate = h("input", { type: "range", min: "0.7", max: "1.5", step: "0.05", value: state.settings.voiceRate ?? 1, "aria-label": "Tezlik" });
     rate.onchange = async () => { await saveSettings({ voiceRate: Number(rate.value) }); toast("Saqlandi"); };
     const { data: myVoices } = await sb.from("voices").select("*").order("created_at", { ascending: false });
-    const voiceOpts = [...VOICES, ...(myVoices ?? []).map((v) => ["clone:" + v.id, "🎙 " + v.name + " (klon)"])];
     const cloneOn = !!String(state.appSettings.clone_url ?? "").trim();
+    // Klon server ulanmaguncha klon ovoz tanlovda ko'rinmaydi (TZ-06/19, B10)
+    const voiceOpts = [...VOICES, ...(cloneOn ? (myVoices ?? []).map((v) => ["clone:" + v.id, "🎙 " + v.name + " (klon)"]) : [])];
     body.append(H("Ovoz", "Javoblarni o‘qish, ovozli suhbat va videolardagi diktor ovozi."),
       row("Ovoz", "Chat, ovozli suhbat va motion videolarda ishlatiladi.", select("voice", voiceOpts)),
       row("Sinab ko‘rish", "", h("button", { class: "btn", type: "button", onclick: () => speech.speak(`Salom, ${displayName()}! Men AFEKS. Bugun nima qilamiz?`) }, icon("speaker"), "Eshitish")),
       row("Tezlik", "Gapirish tezligi.", rate),
-      row("AI ovoz", "Tabiiy neyron ovoz. O‘chirilsa — brauzer ovozi.", toggle("aiVoice")),
+      row("AI ovoz", "Tabiiy neyron ovoz. U ishlamay qolsa, brauzer ovoziga o‘tilganini ekranda aytamiz.", toggle("aiVoice")),
       row("Javoblarni avtomatik o‘qish", "Har javob tugagach ovoz bilan o‘qiladi.", toggle("autoSpeak")),
       row("Mikrofon tili", "Nutqni tanish aniqroq bo‘ladi.", select("sttLang", [["uz", "O‘zbek"], ["ru", "Rus"], ["en", "Ingliz"], ["auto", "Avtomatik"]])),
-      H("Ovozni klonlash", cloneOn ? "O‘z ovozingizni yozing — AFEKS keyin sizning ovozingizda gapiradi." : "Klon server hozir ulanmagan (admin Colab URL’ni kiritishi kerak). Yozib qo‘yishingiz mumkin — server ulanganda ishlaydi."),
-      cloneRecorder(),
+      H("Ovozni klonlash", cloneOn ? "O‘z ovozingizni yozing — AFEKS keyin sizning ovozingizda gapiradi. Yozuv faqat sizning ruxsatingiz bilan olinadi va istalgan vaqtda o‘chiriladi." : "Tez orada. Bu imkoniyat hozircha ishga tushirilmagan."),
+      cloneOn ? cloneRecorder() : null,
       (myVoices ?? []).length ? h("div", { class: "list" }, myVoices.map((v) => h("div", { class: "list-row" }, icon("mic"), h("div", { class: "grow" }, h("b", {}, v.name), h("small", { class: "muted" }, fmtDate(v.created_at))),
         h("audio", { src: v.audio_url, controls: true, preload: "none", style: { height: "34px" } }),
         h("button", { class: "icon-btn danger", type: "button", "aria-label": "O‘chirish", onclick: async () => { if (!confirm("Ovoz o‘chirilsinmi?")) return; await sb.from("voices").delete().eq("id", v.id); settingsView("voice"); } }, icon("trash"))))) : null);
   }
 
-  // ------------------------------------------------ Tarif va to'lov
+  // ------------------------------------------------ Tarif (TZ-30): kredit yo'q — har amal uchun 6 soat / 7 kun
   if (tab === "billing") {
     const plans = state.appSettings.plans ?? {};
-    const topup = state.appSettings.topup ?? [];
-    const code = h("input", { class: "input", placeholder: "PROMO-KOD", style: { textTransform: "uppercase", width: "220px" }, "aria-label": "Promo-kod" });
-    const msg = h("div", {});
-    const { data: reqs } = await sb.from("payment_requests").select("*").order("created_at", { ascending: false }).limit(20);
+    const topup = (state.appSettings.topup ?? []).filter((t) => t.plan);
+    const cfg = state.appSettings.plan_limits ?? {};
     const cur = planOf();
-    body.append(H("Tarif va to‘lov", "Oylik tarif yoki kerakli miqdorda kredit (pay-as-you-go)."),
+    const { data: reqs } = await sb.from("payment_requests").select("*").order("created_at", { ascending: false }).limit(20);
+    const feats = Object.entries(cfg.features ?? {});
+    const cell = (pl, f) => { const v = cfg.plans?.[pl]?.[f]; return !v || (!v.h6 && !v.d7) ? h("span", { class: "muted" }, "—") : h("span", {}, `${v.h6} / ${v.d7}`); };
+    body.append(H("Tarif", "Har bir imkoniyat alohida hisoblanadi: so‘nggi 6 soat va so‘nggi 7 kun ichida qancha ishlatish mumkinligi. Obuna muddati — alohida."),
       h("div", { class: "kpis" },
-        h("div", { class: "kpi" }, h("span", {}, "Tarif"), h("b", {}, PLAN_NAME[cur] ?? cur)),
-        h("div", { class: "kpi" }, h("span", {}, "Kreditlar"), h("b", { "data-credits": "" }, p.credits ?? 0)),
-        h("div", { class: "kpi" }, h("span", {}, "Muddati"), h("b", { style: { fontSize: "17px" } }, p.plan_expires_at ? fmtDate(p.plan_expires_at) : "—"))),
-      h("h3", { class: "set-sub" }, "Oylik tariflar"),
+        h("div", { class: "kpi" }, h("span", {}, "Joriy tarif"), h("b", {}, PLAN_NAME[cur] ?? cur)),
+        h("div", { class: "kpi" }, h("span", {}, "Obuna tugashi"), h("b", { style: { fontSize: "16px" } }, p.plan_expires_at && cur !== "free" ? fmtLocal(p.plan_expires_at) : "—"))),
       h("div", { class: "plan-cards" }, ["free", "pro", "ultra"].map((k) => {
         const pl = plans[k] ?? {}; const pk = topup.find((t) => t.plan === k);
         return h("div", { class: "plan-card" + (k === cur ? " on" : "") + (k === "pro" ? " hot" : "") },
           h("span", { class: "plan-badge plan-" + k }, PLAN_NAME[k]),
-          h("b", { class: "plan-price" }, pk ? som(pk.amount_uzs) : (pl.price ?? "0 so‘m"), pk ? h("small", {}, " / 30 kun") : null),
-          h("ul", {}, (pl.models ?? []).map((m) => h("li", {}, MODELS.find((x) => x.id === m)?.name ?? m)), h("li", {}, `${state.appSettings.limits?.[k]?.credits_month ?? "—"} kredit/oy`), h("li", {}, `Kuniga ${state.appSettings.limits?.[k]?.per_day ?? "—"} so‘rov`)),
-          k === cur ? h("button", { class: "btn", type: "button", disabled: true }, "Joriy tarif") : pk ? h("button", { class: "btn primary", type: "button", onclick: () => buy(pk) }, "Sotib olish") : null);
+          h("b", { class: "plan-price" }, pk ? Number(pk.amount_uzs).toLocaleString("ru-RU") + " so‘m" : (pl.price ?? "0 so‘m"), pk ? h("small", {}, ` / ${pk.plan_days ?? 30} kun`) : null),
+          h("ul", {}, (pl.models ?? []).map((m) => h("li", {}, MODELS.find((x) => x.id === m)?.name ?? m)),
+            h("li", {}, k === "free" ? `Ovozli suhbat: har suhbat ${cfg.voice?.free_session_minutes ?? 15} daqiqagacha` : "Ovozli suhbat: suhbat uzunligi cheklanmagan")),
+          k === cur ? h("button", { class: "btn", type: "button", disabled: true }, "Joriy tarif") : pk ? h("button", { class: "btn primary", type: "button", onclick: () => buy(pk) }, `${PLAN_NAME[k]}ga o‘tish`) : null);
       })),
-      h("h3", { class: "set-sub" }, "Kredit sotib olish (foydalanganingizcha to‘lang)"),
-      h("div", { class: "topup-grid" }, topup.filter((t) => !t.plan).map((t) => h("button", { type: "button", class: "topup", onclick: () => buy(t) }, h("b", {}, `${t.credits} kredit`), h("span", {}, som(t.amount_uzs))))),
-      h("h3", { class: "set-sub" }, "Promo-kod"),
-      h("form", { class: "row", onsubmit: async (e) => {
-        e.preventDefault();
-        if (!code.value.trim()) return;
-        const { data, error } = await sb.rpc("afeks_redeem_promo", { p_code: code.value.trim() });
-        if (error || !data?.ok) { msg.replaceChildren(h("div", { class: "notice bad" }, error?.message ?? data.error)); return; }
-        msg.replaceChildren(h("div", { class: "notice" }, `Qabul qilindi! +${data.credits} kredit${data.plan ? `, ${String(data.plan).toUpperCase()} ${data.plan_days} kunga` : ""}.`));
-        code.value = ""; await loadProfile(); renderSidebar();
-      } }, code, h("button", { class: "btn primary", type: "submit" }, icon("gift"), "Faollashtirish")), msg,
+      h("h3", { class: "set-sub" }, "Limitlar jadvali (6 soat / 7 kun)"),
+      h("div", { class: "tbl-wrap" }, h("table", { class: "tbl limits-tbl" },
+        h("thead", {}, h("tr", {}, h("th", {}, "Imkoniyat"), h("th", {}, "Birlik"), ...["free", "pro", "ultra"].map((k) => h("th", { class: k === cur ? "cur" : "" }, PLAN_NAME[k])))),
+        h("tbody", {}, feats.map(([f, d]) => h("tr", {}, h("td", {}, d.label), h("td", { class: "muted" }, d.unit), ...["free", "pro", "ultra"].map((k) => h("td", { class: k === cur ? "cur" : "" }, cell(k, f)))))))),
+      h("small", { class: "muted" }, `Limitlar versiyasi: ${cfg.version ?? 1}. Ovozli suhbat xabarlari limitdan yechilmaydi. Sonlar mahsulot egasi tomonidan tasdiqlangach e’lon qilinadi.`),
+      h("h3", { class: "set-sub" }, "Promo kod"), promoForm(),
       reqs?.length ? h("div", {}, h("h3", { class: "set-sub" }, "To‘lov so‘rovlarim"), h("div", { class: "tbl-wrap" }, h("table", { class: "tbl" }, h("tbody", {}, reqs.map((r) => h("tr", {},
-        h("td", {}, r.title), h("td", {}, som(r.amount_uzs)), h("td", {}, h("span", { class: "badge " + ({ approved: "ok", rejected: "bad" }[r.status] ?? "") }, { pending: "Kutilmoqda", approved: "Tasdiqlandi", rejected: "Rad etildi" }[r.status] ?? r.status)), h("td", { class: "muted" }, r.admin_note ?? ""), h("td", { class: "muted" }, fmtDate(r.created_at)))))))) : null);
+        h("td", {}, r.title), h("td", {}, som(r.amount_uzs)), h("td", {}, h("span", { class: "badge " + ({ approved: "ok", rejected: "bad" }[r.status] ?? "") }, { pending: "Kutilmoqda", approved: "Tasdiqlandi", rejected: "Rad etildi" }[r.status] ?? r.status)), h("td", { class: "muted" }, r.admin_note ?? ""), h("td", { class: "muted" }, fmtLocal(r.created_at)))))))) : null);
   }
 
-  // ------------------------------------------------ Foydalanish
+  // ------------------------------------------------ Foydalanish (TZ-30.3)
   if (tab === "usage") {
-    const lim = state.appSettings.limits?.[planOf()] ?? {};
-    const costs = state.appSettings.costs ?? {};
-    const dayAgo = new Date(Date.now() - 86400_000).toISOString();
-    const minAgo = new Date(Date.now() - 60_000).toISOString();
-    const [{ count: dayN }, { count: minN }, { data: gens }] = await Promise.all([
-      sb.from("requests").select("id", { count: "exact", head: true }).eq("user_id", state.user.id).gte("created_at", dayAgo),
-      sb.from("requests").select("id", { count: "exact", head: true }).eq("user_id", state.user.id).gte("created_at", minAgo),
-      sb.from("generations").select("kind,status,credits,created_at").eq("user_id", state.user.id).gte("created_at", new Date(Date.now() - 30 * 86400_000).toISOString()).limit(2000)]);
-    const bar = (label, used, max, hint) => {
-      const pct = max ? Math.min(100, Math.round((used / max) * 100)) : 0;
-      return h("div", { class: "usage-row" }, h("div", { class: "row" }, h("b", {}, label), h("span", { class: "spacer" }), h("span", { class: "muted" }, `${used ?? 0} / ${max ?? "∞"}`)),
-        h("div", { class: "bar" + (pct > 85 ? " hot" : "") }, h("i", { style: { width: pct + "%" } })), hint ? h("small", { class: "muted" }, hint) : null);
-    };
-    const byKind = {}; let spent = 0;
-    for (const g of gens ?? []) if (g.status === "ok") { byKind[g.kind] = (byKind[g.kind] ?? 0) + 1; spent += Number(g.credits ?? 0); }
-    const names = { chat: "Chat", image: "Rasmlar", video: "AI video", motion: "Motion video", slides: "Prezentatsiyalar", research: "Assignmentlar", voice: "Ovoz", tts: "Ovozli o‘qish" };
-    body.append(H("Foydalanish limiti", `${PLAN_NAME[planOf()]} tarifi bo‘yicha.`),
-      bar("Kunlik so‘rovlar", dayN ?? 0, lim.per_day, "Oxirgi 24 soat ichida. Asta-sekin tiklanadi."),
-      bar("Daqiqalik so‘rovlar", minN ?? 0, lim.per_minute, "Juda tez yuborilsa vaqtincha cheklanadi."),
-      bar("Kreditlar", p.credits ?? 0, Math.max(lim.credits_month ?? 0, p.credits ?? 0), "Qolgan kreditlar. Tugasa — Tarif va to‘lov bo‘limidan to‘ldiring."),
-      h("h3", { class: "set-sub" }, `Oxirgi 30 kun · ${spent} kredit sarflandi`),
-      Object.keys(byKind).length ? h("div", { class: "kpis" }, Object.entries(byKind).map(([k, n]) => h("div", { class: "kpi" }, h("span", {}, names[k] ?? k), h("b", {}, n)))) : h("p", { class: "muted" }, "Hali foydalanilmagan."),
-      h("h3", { class: "set-sub" }, "Narxlar (kredit)"),
-      h("div", { class: "tbl-wrap" }, h("table", { class: "tbl" }, h("tbody", {},
-        [["AFEKS 2.5 javobi", costs.chat_2_5], ["AFEKS 3.1 Pro javobi", costs.chat_3_1_pro], ["AFEKS 3.5 Pro javobi", costs.chat_3_5_pro], ["Internet qidiruvi", costs.web_search], ["1 ta rasm", costs.image], ["Prezentatsiya (+1 har slayd rasmi)", costs.slides], ["Motion video ssenariy (+1 har sahna)", costs.motion], ["AI video", costs.video], ["Assignment", costs.research], ["Klon ovoz (har bo‘lak)", costs.clone_tts]]
-          .map(([k, v]) => h("tr", {}, h("td", {}, k), h("td", {}, h("b", {}, String(v ?? 0)))))))));
+    const box = h("div", {}, h("div", { class: "loading-box" }, h("div", { class: "spinner" }), "Yuklanmoqda…"));
+    body.append(H("Foydalanish", "Har bir imkoniyat bo‘yicha: so‘nggi 6 soat va so‘nggi 7 kun. Eski sarflar vaqt o‘tishi bilan asta-sekin bo‘shaydi."), box);
+    const bar = (used, lim) => { const pct = lim ? Math.min(100, Math.round((used / lim) * 100)) : 0; return h("div", { class: "bar" + (pct > 85 ? " hot" : ""), role: "progressbar", "aria-valuenow": String(used), "aria-valuemax": String(lim) }, h("i", { style: { width: pct + "%" } })); };
+    try {
+      const u = await myUsage();
+      box.replaceChildren(...(u.features ?? []).map((f) => {
+        const off = !f.admin && Number(f.h6) <= 0 && Number(f.d7) <= 0;
+        return h("div", { class: "usage-row" },
+          h("div", { class: "row" }, h("b", {}, f.label), h("span", { class: "spacer" }), off ? h("span", { class: "badge" }, "tarifda yo‘q") : f.admin ? h("span", { class: "badge acc" }, "admin — cheklanmagan") : null),
+          off ? null : h("div", { class: "usage-2" },
+            h("div", {}, h("small", { class: "muted" }, `So‘nggi 6 soat: ${f.used_h6} / ${f.h6} ${f.unit}`), bar(Number(f.used_h6), Number(f.h6)), f.next_h6 && Number(f.used_h6) > 0 ? h("small", { class: "muted" }, `Bo‘shay boshlaydi: ${fmtLocal(f.next_h6)}`) : null),
+            h("div", {}, h("small", { class: "muted" }, `So‘nggi 7 kun: ${f.used_d7} / ${f.d7} ${f.unit}`), bar(Number(f.used_d7), Number(f.d7)), f.next_d7 && Number(f.used_d7) > 0 ? h("small", { class: "muted" }, `Bo‘shay boshlaydi: ${fmtLocal(f.next_d7)}`) : null)),
+          Number(f.reserved) > 0 ? h("small", { class: "muted" }, `Jarayondagi ishlar uchun rezerv: ${f.reserved} ${f.unit} (natija chiqmasa qaytadi)`) : null);
+      }), h("p", { class: "muted small-note" }, "Ovozli suhbat xabarlari limitdan yechilmaydi. Free tarifda bitta ovozli suhbat 15 daqiqagacha davom etadi."));
+    } catch (e) { box.replaceChildren(h("div", { class: "notice bad" }, "Hisobni yuklab bo‘lmadi: " + e.message)); }
+    const { data: snap } = await sb.from("credit_snapshot").select("*").maybeSingle();
+    if (snap && (snap.credits > 0 || snap.purchased_credits > 0)) body.append(h("div", { class: "notice", style: { marginTop: "16px" } },
+      `Eski kredit tizimidan o‘tish: hisobingizda ${snap.credits} kredit qolgan edi (${fmtLocal(snap.taken_at)}). `, snap.purchased_credits > 0 ? "Sotib olingan qism va faol obunangiz saqlanadi — ekvivalent haqida alohida xabar beramiz." : "Bepul kreditlar yangi limitlar bilan almashtirildi."));
   }
 
   // ------------------------------------------------ Maxfiylik
@@ -194,7 +182,7 @@ export async function settingsView(tab = "general") {
         pw1.value = "";
         toast(error ? error.message : "Parol yangilandi", error ? "bad" : "");
       } }, pw1, h("button", { class: "btn", type: "submit" }, "Saqlash"))),
-      row("Oxirgi kirish", "", h("span", { class: "muted" }, fmtDate(state.user?.last_sign_in_at))),
+      row("Oxirgi kirish", "", h("span", { class: "muted" }, fmtLocal(state.user?.last_sign_in_at))),
       row("Barcha qurilmalardan chiqish", "Boshqa telefon va kompyuterlardagi seanslar ham yopiladi.", h("button", { class: "btn danger", type: "button", onclick: async () => {
         if (!confirm("Barcha qurilmalardan chiqilsinmi?")) return;
         await sb.auth.signOut({ scope: "global" }); location.hash = "/"; location.reload();
@@ -227,7 +215,7 @@ async function buy(pk) {
     h("div", { class: "kpi" }, h("span", {}, "To‘lov summasi"), h("b", {}, som(pk.amount_uzs))),
     h("div", { class: "notice", style: { whiteSpace: "pre-wrap" } }, info),
     h("label", { class: "field" }, "Chek (skrinshot)", fileIn), note,
-    h("small", { class: "muted" }, "Admin chekni tekshirib tasdiqlaydi — kreditlar avtomatik qo‘shiladi. Odatda 5–30 daqiqa.")), [send]);
+    h("small", { class: "muted" }, "Admin chekni tekshirib tasdiqlaydi — tarif avtomatik yoqiladi. Odatda 5–30 daqiqa.")), [send]);
   send.onclick = async () => {
     if (!file) return toast("Chek rasmini yuklang", "bad");
     send.disabled = true;
@@ -280,4 +268,44 @@ function cloneRecorder() {
     h("small", { class: "muted" }, "Quyidagi matnni tinch joyda, tabiiy ovozda o‘qing (10–20 soniya):"),
     h("blockquote", { class: "clone-text" }, CLONE_TEXT),
     h("div", { class: "row" }, recBtn, time, h("span", { class: "spacer" }), name, saveBtn), preview);
+}
+
+// ------------------------------------------------ Promo kod (TZ-05): bo'sh maydon, oldindan ko'rish, aniq holatlar, ikki marta bosilmaydi
+const FEAT_LABEL = () => Object.fromEntries(Object.entries(state.appSettings.plan_limits?.features ?? {}).map(([k, v]) => [k, v]));
+function promoDescribe(d) {
+  const parts = [];
+  if (d.plan && d.plan_days) parts.push(`${PLAN_NAME[d.plan] ?? d.plan} tarif ${d.plan_days} kunga`);
+  if (d.bonus_feature && d.bonus_units) { const f = FEAT_LABEL()[d.bonus_feature]; parts.push(`${f?.label ?? d.bonus_feature}: +${d.bonus_units} ${f?.unit ?? ""} (6 soatlik va 7 kunlik limitga, ${d.bonus_days} kun amal qiladi)`); }
+  return parts.join(" va ") || "imtiyoz";
+}
+export function promoForm(onDone) {
+  const code = h("input", { class: "input", placeholder: "PROMO KOD", autocomplete: "off", style: { textTransform: "uppercase", width: "220px" }, "aria-label": "Promo kod", "aria-describedby": "promo-msg" });
+  const msg = h("div", { id: "promo-msg", role: "status" });
+  const btn = h("button", { class: "btn primary", type: "submit" }, icon("gift"), "Tekshirish");
+  let preview = null;
+  code.addEventListener("input", () => { preview = null; btn.replaceChildren(icon("gift"), "Tekshirish"); msg.replaceChildren(); });
+  const form = h("form", { class: "col", style: { gap: "8px" }, onsubmit: async (e) => {
+    e.preventDefault();
+    const v = code.value.trim();
+    if (!v) { msg.replaceChildren(h("div", { class: "notice bad" }, "Promo kodni kiriting")); code.focus(); return; }
+    btn.disabled = true; const old = [...btn.childNodes]; btn.textContent = "Tekshirilmoqda…";
+    try {
+      if (!preview) {
+        const { data } = await sb.rpc("afeks_promo_preview", { p_code: v });
+        if (!data?.ok) { msg.replaceChildren(h("div", { class: "notice bad" }, "Bunday promo kod mavjud emas")); btn.replaceChildren(...old); return; }
+        preview = data;
+        msg.replaceChildren(h("div", { class: "notice" }, `Bu kod beradi: ${promoDescribe(data)}${data.expires_at ? `. Kod amal qiladi: ${fmtLocal(data.expires_at)} gacha` : ""}. Faollashtirasizmi?`));
+        btn.replaceChildren(icon("check"), "Faollashtirish");
+        return;
+      }
+      const { data, error } = await sb.rpc("afeks_redeem_promo", { p_code: v });
+      if (error || !data?.ok) { msg.replaceChildren(h("div", { class: "notice bad" }, error?.message ?? data?.error ?? "Xato")); preview = null; btn.replaceChildren(icon("gift"), "Tekshirish"); return; }
+      msg.replaceChildren(h("div", { class: "notice" }, `Faollashtirildi: ${promoDescribe(data)}.`));
+      code.value = ""; preview = null; btn.replaceChildren(icon("gift"), "Tekshirish");
+      await loadProfile(); const { renderSidebar } = await import("./shell.js"); renderSidebar();
+      try { localStorage.setItem("afeks-plan-ping", String(Date.now())); } catch { /* */ }
+      onDone?.(data);
+    } finally { btn.disabled = false; if (btn.textContent === "Tekshirilmoqda…") btn.replaceChildren(icon("gift"), "Tekshirish"); }
+  } }, h("div", { class: "row" }, code, btn), msg);
+  return form;
 }

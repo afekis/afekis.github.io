@@ -163,8 +163,22 @@ async function token() {
   const { data } = await sb.auth.getSession();
   return data.session?.access_token ?? "";
 }
+/** Ichki xato matnlarini foydalanuvchiga tushunarli o'zbekcha xabarga aylantiradi (TZ-03, B20). */
+export function humanError(e, stage = "") {
+  const m = String(e?.message ?? e ?? "");
+  const st = { text: "matn yozish", search: "internetdan izlash", image: "rasm chizish", render: "video render", plan: "reja tuzish", save: "saqlash", upload: "yuklash" }[stage] ?? "";
+  if (/Failed to fetch|NetworkError|Load failed|network/i.test(m)) return `Server bilan aloqa uzildi${st ? ` (${st} bosqichida)` : ""}. Internetni tekshirib, qayta urinib ko‘ring — tayyor qismi saqlanadi.`;
+  if (/AbortError|aborted/i.test(m)) return "To‘xtatildi.";
+  if (/timeout|timed out/i.test(m)) return `Javob juda uzoq kutildi${st ? ` (${st})` : ""}. Qayta urinib ko‘ring.`;
+  if (/^Xato \(5\d\d\)/.test(m)) return `Serverda vaqtinchalik nosozlik${st ? ` (${st} bosqichida)` : ""}. Qayta urinib ko‘ring.`;
+  return m;
+}
+async function safeFetch(url, opts) {
+  try { return await fetch(url, opts); }
+  catch (e) { if (e?.name === "AbortError") throw e; const er = new Error(humanError(e)); er.code = "network"; throw er; }
+}
 export async function api(route, body, { form = false, signal } = {}) {
-  const r = await fetch(`${API}/${route}`, {
+  const r = await safeFetch(`${API}/${route}`, {
     method: "POST", signal,
     headers: { Authorization: `Bearer ${await token()}`, apikey: CONFIG.SUPABASE_ANON_KEY, ...(form ? {} : { "Content-Type": "application/json" }) },
     body: form ? body : JSON.stringify(body ?? {}),
@@ -172,28 +186,31 @@ export async function api(route, body, { form = false, signal } = {}) {
   let data = {};
   try { data = await r.json(); } catch { /* */ }
   if (!r.ok) {
-    const e = new Error(data.error || `Xato (${r.status})`);
-    e.code = data.code; e.status = r.status; e.details = data.details;
+    const e = new Error(humanError(data.error || `Xato (${r.status})`, data.stage));
+    e.code = data.code; e.status = r.status; e.details = data.details; e.stage = data.stage; e.retry = data.retry; e.state = data.state;
     throw e;
   }
-  if (typeof data.credits === "number") setCredits(data.credits);
+  if (data.code === "no_sources" || data.error) { /* chaqiruvchi o'zi tekshiradi */ }
   return data;
 }
 export async function apiStream(route, body, onEvent, signal) {
-  const r = await fetch(`${API}/${route}`, {
+  const r = await safeFetch(`${API}/${route}`, {
     method: "POST", signal,
     headers: { Authorization: `Bearer ${await token()}`, apikey: CONFIG.SUPABASE_ANON_KEY, "Content-Type": "application/json" },
     body: JSON.stringify(body),
   });
   if (!r.ok) {
     let d = {}; try { d = await r.json(); } catch { /* */ }
-    const e = new Error(d.error || `Xato (${r.status})`); e.code = d.code; throw e;
+    const e = new Error(humanError(d.error || `Xato (${r.status})`, d.stage)); e.code = d.code; e.state = d.state; throw e;
   }
   const reader = r.body.getReader();
   const dec = new TextDecoder();
   let buf = "";
   while (true) {
-    const { value, done } = await reader.read();
+    let chunk;
+    try { chunk = await reader.read(); }
+    catch (e) { if (e?.name === "AbortError") throw e; const er = new Error(humanError(e)); er.code = "network"; throw er; }
+    const { value, done } = chunk;
     if (done) break;
     buf += dec.decode(value, { stream: true });
     const parts = buf.split("\n\n");
@@ -244,7 +261,12 @@ export async function loadAppSettings() {
   return state.appSettings;
 }
 export const isAdmin = () => state.profile?.role === "admin";
-export const displayName = () => state.profile?.full_name || state.user?.email?.split("@")[0] || "Do'stim";
+export const displayName = () => {
+  const n = String(state.profile?.full_name ?? "").trim();
+  if (n.length >= 2) return n;
+  const local = String(state.user?.email ?? "").split("@")[0];
+  return /^[a-zA-Z][a-zA-Z._-]{2,}$/.test(local) && !/^p\d+/.test(local) ? local.replace(/[._-]+/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()) : "";
+};
 
 // ---------------------------------------------------------------- ovoz
 export const VOICES = [
@@ -292,14 +314,18 @@ export const speech = {
     if (this.src) { try { this.src.stop(); } catch { /* */ } this.src = null; }
   },
   clean(text) {
+    // O'zbekcha talaffuz uchun qisqartma va belgilar (TZ-06.2)
+    const SAY = [[/CO₂|CO2/g, "karbonat angidrid"], [/H₂O|H2O/g, "suv"], [/\bO₂\b|\bO2\b/g, "kislorod"], [/°C/g, " gradus Selsiy"], [/(\d)\s?%/g, "$1 foiz"], [/km\/soat/g, "kilometr soatiga"], [/\bmln\b/g, "million"], [/\bmlrd\b/g, "milliard"], [/\bva h\.k\./g, "va hokazo"], [/\bm\.\b/g, "masalan"], [/—/g, ", "]];
+    for (const [re, to] of SAY) text = String(text).replace(re, to);
     return String(text).replace(/```[\s\S]*?```/g, " ").replace(/\[(\d+)\]/g, "").replace(/[#*_>`|]/g, "").replace(/\[(.*?)\]\(.*?\)/g, "$1").replace(/\n+/g, ". ").slice(0, 4000);
   },
   /** Bo'laklab o'qiydi: birinchi bo'lak darhol, keyingilari oldindan tayyorlanadi. */
-  async speak(text, onEnd) {
+  async speak(text, onEnd, onMode) {
     this.stop();
     const my = this.token;
     const chunks = splitText(this.clean(text));
     if (!chunks.length) { onEnd?.(); return; }
+    const fallback = () => { onMode?.("browser"); if (!this._warned) { this._warned = true; toast("Neyron ovoz hozir ishlamadi — brauzer ovozi ishlatilmoqda.", ""); } return this.browser(chunks.join(" "), onEnd); };
     if (state.settings.aiVoice === false) return this.browser(chunks.join(" "), onEnd);
     this.ctx = this.ctx || new AudioContext();
     if (this.ctx.state === "suspended") await this.ctx.resume();
@@ -310,7 +336,7 @@ export const speech = {
         get(i); get(i + 1); get(i + 2);
         const buf = await get(i);
         if (my !== this.token) return;
-        if (!buf) { if (i === 0) return this.browser(chunks.join(" "), onEnd); continue; }
+        if (!buf) { if (i === 0) return fallback(); continue; }
         await new Promise((res) => {
           const src = this.ctx.createBufferSource();
           src.buffer = buf; src.playbackRate.value = state.settings.voiceRate || 1;
@@ -320,7 +346,7 @@ export const speech = {
         if (my !== this.token) return;
       }
       onEnd?.();
-    } catch { if (my === this.token) this.browser(chunks.join(" "), onEnd); }
+    } catch { if (my === this.token) fallback(); }
   },
   /** Oqimli o'qish: matn kelishi bilan gapma-gap ovozlashtiriladi (ChatGPT kabi tez). */
   stream(onEnd) {
@@ -448,3 +474,36 @@ export const PLAN_RANK = { free: 0, pro: 1, ultra: 2, business: 2 };
 export const PLAN_NAME = { free: "Free", pro: "Pro", ultra: "Ultra", business: "Ultra" };
 export const planOf = () => (state.profile?.plan ?? "free");
 export const canUse = (minPlan) => isAdmin() || (PLAN_RANK[planOf()] ?? 0) >= (PLAN_RANK[minPlan] ?? 0);
+
+// ---------------------------------------------------------------- 6 soat / 7 kun limitlari (TZ-04, TZ-30)
+export async function myUsage() {
+  const { data, error } = await sb.rpc("afeks_my_usage");
+  if (error) throw error;
+  return data;
+}
+export const usageOf = (u, f) => (u?.features ?? []).find((x) => x.feature === f);
+export function leftOf(st) {
+  if (!st) return null;
+  if (st.admin) return Infinity;
+  return Math.max(0, Math.min(Number(st.h6) - Number(st.used_h6), Number(st.d7) - Number(st.used_d7)));
+}
+/** Mahalliy vaqt + vaqt mintaqasi yorlig'i (B23). */
+export function fmtLocal(iso, withDate = true) {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const s = d.toLocaleString("uz-UZ", { hour: "2-digit", minute: "2-digit", ...(withDate ? { day: "numeric", month: "short", year: d.getFullYear() !== new Date().getFullYear() ? "numeric" : undefined } : {}) });
+  return `${s} (${tz === "Asia/Tashkent" ? "Toshkent vaqti" : tz})`;
+}
+
+// ---------------------------------------------------------------- birinchi yuklanish: to'liq logo animatsiyasi (TZ-28)
+export function splash() {
+  try { if (sessionStorage.getItem("afeks-splash")) return; sessionStorage.setItem("afeks-splash", "1"); } catch { return; }
+  const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches || state.settings?.reduceMotion;
+  const el = h("div", { class: "splash" + (reduce ? " static" : ""), role: "status", "aria-label": "AFEKS yuklanmoqda" },
+    h("div", { class: "splash-in" }, drawMark("splash-mark"), h("span", { class: "splash-word" }, "afeks"), h("small", {}, "Design")),
+    h("button", { class: "splash-skip", type: "button", onclick: () => close() }, "O‘tkazib yuborish"));
+  const close = () => { el.classList.add("out"); setTimeout(() => el.remove(), 400); };
+  document.body.append(el);
+  setTimeout(close, reduce ? 400 : 1700);
+}

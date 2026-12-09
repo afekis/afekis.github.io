@@ -60,7 +60,7 @@ export async function assignmentsView(id) {
     } catch (er) { tzChip.replaceChildren(); toast("TZ o‘qilmadi: " + er.message, "bad"); }
     tzInput.value = "";
   } });
-  const btn = h("button", { class: "btn primary", type: "submit" }, icon("book"), `Boshlash · ${state.appSettings.costs?.research ?? 5} kredit`);
+  const btn = h("button", { class: "btn primary", type: "submit" }, icon("book"), "Boshlash · 1 ish");
   const work = h("div", {});
   const list = h("div", {});
   const sel = (arr, key, label) => h("select", { class: "pill-sel", "aria-label": label, onchange: (e) => (o[key] = isNaN(+e.target.value) ? e.target.value : +e.target.value) }, arr.map(([v, l]) => h("option", { value: v, selected: v === o[key] }, l)));
@@ -131,9 +131,12 @@ async function run(work, o) {
   if (error) { toast(error.message, "bad"); return; }
   const fail = async (msg) => { await sb.from("assignments").update({ status: "error", content: msg }).eq("id", row.id); work.append(h("div", { class: "notice bad" }, msg)); };
   try {
-    step("Internetdan manbalar izlanmoqda…");
-    const { sources } = await api("research-sources", { topic: o.topic, language: o.lang === "uzc" ? "uz" : o.lang });
-    step(`${sources.length} ta manba topildi — reja tuzilmoqda…`);
+    step("Internetdan manbalar izlanmoqda va tekshirilmoqda…");
+    const rs = await api("research-sources", { topic: o.topic, level: o.level, language: o.lang === "uzc" ? "uz" : o.lang, idem: crypto.randomUUID?.() });
+    if (!rs.sources?.length) { steps.querySelectorAll(".dot.run").forEach((d) => (d.className = "dot")); await sb.from("assignments").update({ status: "error", content: rs.error ?? "Manba topilmadi" }).eq("id", row.id); work.append(h("div", { class: "notice bad" }, rs.error ?? "Ishonchli manba topilmadi.")); return; }
+    const sources = rs.sources;
+    const jobId = rs.job_id;
+    step(`${rs.checked} ta sahifa o‘qildi, ${sources.length} tasi mavzuga mos va ishonchli${sources.length < 10 ? ` (10 ta kerak edi — qolganini uydirmaymiz)` : ""} — reja tuzilmoqda…`);
     const { outline: raw } = await api("assign-outline", { topic: o.topic, kind: o.kind, level: o.level, pages: o.pages, language: langName, requirements: o.requirements, sources });
     step("Reja tayyor — tasdiqlashingizni kutyapman");
     const outline = await reviewOutline(mid, { title: raw.title || o.topic, sections: raw.sections ?? [] });
@@ -146,16 +149,25 @@ async function run(work, o) {
     const imgs = {};
     if (o.images) sections.forEach((s, i) => { if (s.image) imgs[i] = api("assign-image", { prompt: `${s.image}. Topic: ${title}` }).then((d) => d.url).catch(() => null); });
     let full = `# ${title}\n\n## Reja\n\n${sections.map((s, i) => `${i + 1}. ${s.heading}`).join("\n")}\n\n`;
-    let fig = 0;
+    let fig = 0, allComplete = true;
     for (let i = 0; i < sections.length; i++) {
       step(`Yozilmoqda: ${sections[i].heading} (${i + 1}/${sections.length})`);
       const box = h("section", { class: "doc-sec writing" });
       doc.append(box);
       let text = "", last = 0;
-      await apiStream("assign-section", { title, kind: o.kind, language: langName, section: sections[i], sources, previous: full.slice(-2500), simple: o.simple }, (ev) => {
-        if (ev.t === "delta") { text += ev.v ?? ""; if (Date.now() - last > 120) { box.innerHTML = md(text).innerHTML; last = Date.now(); } }
-        else if (ev.t === "error") throw new Error(ev.error);
-      });
+      let secOk = false;
+      for (let attempt = 0; attempt < 2 && !secOk; attempt++) {
+        text = "";
+        try {
+          await apiStream("assign-section", { title, kind: o.kind, language: langName, section: sections[i], sources, previous: full.slice(-2500), simple: o.simple, job_id: jobId, assignment_id: row.id }, (ev) => {
+            if (ev.t === "delta") { text += ev.v ?? ""; if (Date.now() - last > 120) { box.innerHTML = md(text).innerHTML; last = Date.now(); } }
+            else if (ev.t === "status") step(ev.v);
+            else if (ev.t === "done") secOk = ev.complete !== false;
+            else if (ev.t === "error") throw new Error(ev.error);
+          });
+        } catch (er) { if (attempt) throw er; step(`Uzilish — “${sections[i].heading}” qayta yozilmoqda…`); }
+      }
+      if (!secOk) allComplete = false;
       let secMd = text.trim();
       const url = imgs[i] ? await imgs[i] : null;
       if (url) {
@@ -169,12 +181,34 @@ async function run(work, o) {
       full += secMd + "\n\n";
       await sb.from("assignments").update({ content: full }).eq("id", row.id);
     }
-    full += "## Foydalanilgan manbalar\n\n" + sources.map((s, i) => `${i + 1}. ${s.title}. — ${s.url}`).join("\n") + "\n";
-    await sb.from("assignments").update({ status: "done", content: full, model: "AFEKS" }).eq("id", row.id);
-    step("Tayyor!");
+    full += "## Foydalanilgan manbalar\n\n" + sources.map((s, i) => `${i + 1}. ${s.title}${s.org ? ". " + s.org : ""}${s.date ? ", " + s.date : ""}. — ${s.url}`).join("\n") + "\n";
+    const hasConclusion = /##\s*(xulosa|заключение|conclusion)/i.test(full);
+    const complete = allComplete && hasConclusion;
+    await sb.from("assignments").update({ status: complete ? "done" : "writing", content: full, model: "AFEKS" }).eq("id", row.id);
+    await api("assign-finish", { job_id: jobId, complete }).catch(() => {});
+    step(complete ? "Tayyor! Barcha bo‘limlar va xulosa to‘liq." : "Ish to‘liq yakunlanmadi — chala bo‘limlarni qayta yozdiring (limit sarflanmadi).");
     steps.querySelectorAll(".dot.run").forEach((d) => (d.className = "dot ok"));
     location.hash = "/assignments/" + row.id;
   } catch (e) { needCredits(e); await fail(e.message); }
+}
+
+/** Bitta bo'limni keyinroq qayta yozdirish (TZ-02.3). */
+async function rewriteSection(a, heading, onDone) {
+  const langName = LANGS.find(([v]) => v === a.language)?.[2] ?? "o‘zbek (lotin)";
+  let text = "";
+  const m = modal(`Qayta yozilmoqda: ${heading}`, h("div", { class: "doc-paper small" }, h("p", { class: "muted" }, "Yozilmoqda…")));
+  const box = m.box.querySelector(".doc-paper");
+  try {
+    await apiStream("assign-section", { title: a.topic, kind: a.kind, language: langName, section: { heading, words: 400 }, sources: (a.sources ?? []).map((s) => ({ title: s.title, text: "" })), previous: "", simple: false, assignment_id: a.id }, (ev) => {
+      if (ev.t === "delta") { text += ev.v; box.innerHTML = md(text).innerHTML; }
+      else if (ev.t === "error") throw new Error(ev.error);
+    });
+    const parts = (a.content ?? "").split(/(?=^## )/m);
+    const idx = parts.findIndex((p) => p.replace(/^##\s*/, "").split("\n")[0].trim() === heading);
+    if (idx >= 0) { parts[idx] = text.trim() + "\n\n"; a.content = parts.join(""); }
+    await sb.from("assignments").update({ content: a.content }).eq("id", a.id);
+    m.close(); toast("Bo‘lim yangilandi"); onDone?.();
+  } catch (e) { box.innerHTML = ""; box.append(h("div", { class: "notice bad" }, e.message)); }
 }
 
 // ---------------------------------------------------------------- haqiqiy .docx (Times New Roman 14, 1.5 interval, rasmlar, manbalar)
@@ -244,6 +278,11 @@ async function showOne(wrap, id) {
   const words = content.split(/\s+/).filter(Boolean).length;
   const paper = h("article", { class: "doc-paper" });
   paper.innerHTML = md(content).innerHTML;
+  paper.querySelectorAll("h2").forEach((hd) => {
+    const name = hd.textContent.trim();
+    if (/reja|manbalar/i.test(name)) return;
+    hd.append(h("button", { class: "icon-btn sm sec-redo", type: "button", title: "Shu bo‘limni qayta yozdirish", "aria-label": `“${name}” bo‘limini qayta yozdirish`, onclick: () => rewriteSection(a, name, () => { wrap.innerHTML = ""; showOne(wrap, a.id); }) }, icon("refresh")));
+  });
   paper.querySelectorAll("p,li").forEach((el) => { el.innerHTML = el.innerHTML.replace(/\[(\d+)\]/g, (m, n) => { const s = a.sources?.[n - 1]; return s ? `<a class="cite" href="${s.url}" target="_blank" rel="noopener" title="${s.title.replace(/"/g, "&quot;")}">[${n}]</a>` : m; }); });
   const fname = (a.topic || "assignment").replace(/[^\p{L}\p{N}\s-]/gu, "").trim().slice(0, 60) || "assignment";
   const wordBtn = h("button", { class: "btn", type: "button", onclick: async () => {

@@ -1,8 +1,10 @@
 // Rasmlar — yaratish paneli + Pinterest uslubidagi lenta (Ilhom / Mening rasmlarim)
-import { h, icon, state, sb, toast, api, ago, modal } from "./core.js";
+import { h, icon, state, sb, toast, api, ago, modal, myUsage, usageOf, leftOf } from "./core.js";
 import { shell, needCredits } from "./shell.js";
 
-const costOf = (k) => Number(state.appSettings.costs?.[k] ?? 0);
+let imgLeft = null;
+const refreshLeft = async () => { try { imgLeft = leftOf(usageOf(await myUsage(), "image")); } catch { imgLeft = null; } };
+const lbTitle = (p) => { const t = String(p ?? "").replace(/\s+/g, " ").trim(); if (!t) return "Rasm"; const w = t.split(" ").slice(0, 7).join(" "); return w.length < t.length ? w + "…" : w; };
 const STYLES = [["", "Avtomatik"], ["photorealistic, 35mm photo, natural light", "Realistik"], ["cinematic, dramatic lighting, film grain", "Kinematik"], ["3D render, minimal, soft studio light", "3D"], ["anime illustration, vibrant", "Anime"], ["flat vector illustration", "Vektor"], ["minimal logo design, white background", "Logo"], ["e-commerce product photo, clean background", "Mahsulot"], ["watercolor painting", "Akvarel"], ["oil painting, impressionism", "Moybo‘yoq"]];
 const ASPECTS = [["1:1", "1:1"], ["3:4", "3:4"], ["4:3", "4:3"], ["16:9", "16:9"], ["9:16", "9:16"]];
 const IDEAS = ["Toshkent kechasi, neon chiroqlar, yomg‘irdan keyin", "Samarqand Registoni ustida tong, tuman", "Choyxonada choynak va non, issiq yorug‘lik", "Kosmonavt paxta dalasida, kinematik", "Minimal logotip: yashil barg va A harfi", "Qorli tog‘lardagi kichik yog‘och uy"];
@@ -16,6 +18,7 @@ function lightbox(g, list, onChange) {
     const it = list[idx];
     img.src = it.result_url; img.alt = it.prompt?.slice(0, 140) ?? "";
     cap.textContent = it.prompt ?? "";
+    const ttl = m?.box?.querySelector("h3"); if (ttl) ttl.textContent = lbTitle(it.prompt); m?.box?.setAttribute("aria-label", lbTitle(it.prompt));
     const mine = it.user_id === state.user?.id;
     const pub = h("input", { type: "checkbox", checked: !!it.public });
     pub.onchange = async () => {
@@ -31,7 +34,7 @@ function lightbox(g, list, onChange) {
       h("span", { class: "spacer" }), h("small", { class: "muted" }, ago(it.created_at)));
   };
   const nav = (d) => { idx = (idx + d + list.length) % list.length; draw(); };
-  const m = modal("", h("div", { class: "lb" },
+  const m = modal(lbTitle(g.prompt), h("div", { class: "lb" },
     h("button", { class: "lb-nav l", type: "button", "aria-label": "Oldingi", onclick: () => nav(-1) }, icon("left")), img,
     h("button", { class: "lb-nav r", type: "button", "aria-label": "Keyingi", onclick: () => nav(1) }, icon("right"))), [h("div", { class: "col", style: { width: "100%" } }, cap, meta)]);
   m.box.classList.add("lb-box");
@@ -54,7 +57,8 @@ export async function imageStudio() {
   const out = h("div", { class: "img-out" });
   const feed = h("div", {});
   const costLabel = h("span", {});
-  const updCost = () => (costLabel.textContent = `${costOf("image") * opts.count} kredit`);
+  const updCost = () => (costLabel.textContent = `${opts.count} ta rasm` + (imgLeft == null || imgLeft === Infinity ? "" : ` · ${imgLeft} qoldi`));
+  refreshLeft().then(updCost);
   updCost();
   const btn = h("button", { class: "btn primary", type: "submit" }, icon("bolt"), "Yaratish · ", costLabel);
   const pill = (list, key, label, after) => h("select", { class: "pill-sel", "aria-label": label, onchange: (e) => { opts[key] = isNaN(+e.target.value) || key === "aspect" ? e.target.value : +e.target.value; after?.(); } },
@@ -85,7 +89,7 @@ export async function imageStudio() {
       out.replaceChildren(masonry(items, loadFeed));
       if (tab === "mine" || opts.public) loadFeed();
     } catch (err) { out.replaceChildren(h("div", { class: "notice bad" }, err.message)); needCredits(err); }
-    finally { btn.disabled = false; }
+    finally { btn.disabled = false; refreshLeft().then(updCost); }
   } }, prompt,
     h("div", { class: "row", style: { gap: "8px" } },
       pill(STYLES, "style", "Uslub"), pill(ASPECTS, "aspect", "O‘lcham"), pill([[1, "1 ta"], [2, "2 ta"], [3, "3 ta"], [4, "4 ta"]], "count", "Soni", updCost),

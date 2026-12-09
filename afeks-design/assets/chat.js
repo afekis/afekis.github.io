@@ -35,9 +35,9 @@ function modelButton() {
 
 /** AI javobi: xira fikrlash bloki + status + matn + manbalar */
 function aiBubble(opts = {}) {
-  const think = h("details", { class: "think hidden" }, h("summary", {}, h("span", { class: "think-label" }, "Thinking…")), h("div", { class: "think-body" }));
+  const think = h("details", { class: "think hidden" }, h("summary", {}, h("span", { class: "think-label" }, "O‘ylanmoqda…")), h("div", { class: "think-body" }));
   const t0 = Date.now();
-  const thoughtLabel = () => `Thought for ${Math.max(1, Math.round((Date.now() - t0) / 1000))}s`;
+  const thoughtLabel = () => `${Math.max(1, Math.round((Date.now() - t0) / 1000))} soniya o‘yladi`;
   const status = h("div", { class: "ai-status hidden" });
   const body = h("div", { class: "answer" });
   const sources = h("div", { class: "sources hidden" });
@@ -52,9 +52,11 @@ function aiBubble(opts = {}) {
   wrap.sources = (list) => {
     if (!list?.length) return;
     sources.classList.remove("hidden");
-    sources.replaceChildren(h("span", { class: "muted", style: { fontSize: "12px", width: "100%" } }, "Manbalar"), ...list.map((s, i) => {
+    const meta = list.checked != null ? ` · ${list.checked} ta sahifa o‘qildi, ${list.length} tasi mos` : "";
+    if (!list.length) { sources.replaceChildren(h("span", { class: "muted", style: { fontSize: "12px" } }, `Ishonchli manba topilmadi${meta}`)); return; }
+    sources.replaceChildren(h("span", { class: "muted", style: { fontSize: "12px", width: "100%" } }, `Manbalar${meta}`), ...list.map((s, i) => {
       let host = ""; try { host = new URL(s.url).hostname.replace(/^www\./, ""); } catch { /* */ }
-      return h("a", { class: "src-chip", href: s.url, target: "_blank", rel: "noopener", title: s.title }, h("b", {}, i + 1), host || s.title.slice(0, 30));
+      return h("a", { class: "src-chip", href: s.url, target: "_blank", rel: "noopener", title: `${s.title}${s.org ? " — " + s.org : ""}${s.date ? " · " + s.date : ""}` }, h("b", {}, i + 1), s.org || host || s.title.slice(0, 30));
     }));
   };
   wrap.set = (text, done = false, attachments) => {
@@ -198,7 +200,7 @@ export async function chatView(id = null, query = "") {
     const greet = hr < 5 ? "Xayrli tun" : hr < 12 ? "Xayrli tong" : hr < 18 ? "Xayrli kun" : "Xayrli kech";
     composer.classList.add("hero-composer");
     wrap.append(h("div", { class: "welcome" },
-      h("h1", {}, starLogo("mark welcome-mark"), `${greet}, ${displayName()}`),
+      h("h1", {}, starLogo("mark welcome-mark"), (() => { const n = displayName(); return n && n.length > 1 && !/^(foydalanuvchi|user)$/i.test(n) ? `${greet}, ${n}` : greet; })()),
       h("h2", {}, "Yozing, gapiring yoki studiyani tanlang — AFEKS qolganini qiladi."),
       composer,
       h("div", { class: "quick" }, CAPS.map((c) => h("button", { type: "button", title: c.d, onclick: async () => {
@@ -239,31 +241,62 @@ export async function chatView(id = null, query = "") {
     return await answer({ fromVoice, speaker });
   }
 
-  async function answer({ fromVoice = false, speaker = null } = {}) {
+  async function answer({ fromVoice = false, speaker = null, idem = null } = {}) {
     let text = "", modelLabel = "";
+    idem = idem ?? (crypto.randomUUID?.() ?? String(Date.now()));
     const bubble = aiBubble({ loading: true });
     list.append(bubble);
     scroll();
     ctrl = new AbortController();
     setBusy(true);
     const near = () => view.scrollHeight - view.scrollTop - view.clientHeight < 220;
+    // Javobsiz qolmaslik (TZ-14): har bir hodisada taymer yangilanadi
+    let lastEv = Date.now(), stalled = false;
+    bubble.status("So‘rov qabul qilindi…");
+    const wd = setInterval(() => {
+      const idle = (Date.now() - lastEv) / 1000;
+      if (idle > 25 && !stalled) bubble.status(text ? "Javob sekinlashdi, kutilmoqda…" : "Model javobi kechikmoqda…");
+      if (idle > 75 && !stalled) { stalled = true; ctrl?.abort(); }
+    }, 1000);
+    const tick = () => { lastEv = Date.now(); };
+    let sources = null;
     try {
       await apiStream("chat", {
-        model: state.settings.model, web: !!state.settings.web && !fromVoice, voice: fromVoice, name: displayName(),
+        idem, model: state.settings.model, web: !!state.settings.web && !fromVoice, voice: fromVoice, name: displayName(),
         messages: messages.map(({ role, content }) => ({ role, content })),
         temperature: state.settings.temperature, instructions: state.settings.instructions, language: state.settings.language,
       }, (ev) => {
-        if (ev.t === "start") modelLabel = ev.model;
+        tick();
+        if (ev.t === "start") { modelLabel = ev.model; bubble.status("Javob berilmoqda…"); }
         else if (ev.t === "think") { bubble.think(ev.v); if (near()) scroll(); }
         else if (ev.t === "status") bubble.status(ev.v);
-        else if (ev.t === "sources") bubble.sources(ev.sources);
+        else if (ev.t === "sources") { sources = ev.sources; bubble.sources(Object.assign(ev.sources, { checked: ev.checked })); }
         else if (ev.t === "delta") { text += ev.v; speaker?.push(ev.v); bubble.set(text); if (near()) scroll(); }
         else if (ev.t === "error") throw new Error(ev.error);
       }, ctrl.signal);
     } catch (e) {
-      if (e.name === "AbortError") { if (!text) text = "_To‘xtatildi._"; }
-      else if (!text) { bubble.remove(); needCredits(e); if (e.code === "plan") upgradeModal(MODELS.find((m) => m.id === state.settings.model) ?? MODELS[1]); ctrl = null; setBusy(false); return null; }
+      clearInterval(wd);
+      if (["limit_h6", "limit_d7", "plan", "rate_minute"].includes(e.code)) {
+        bubble.remove(); needCredits(e); if (e.code === "plan") upgradeModal(MODELS.find((m) => m.id === state.settings.model) ?? MODELS[1]); ctrl = null; setBusy(false); return null;
+      }
+      const reason = stalled ? "Model belgilangan vaqtda javob bermadi." : e.name === "AbortError" ? "" : e.message;
+      if (e.name === "AbortError" && !stalled) { if (!text) text = "_To‘xtatildi._"; }
+      else {
+        // Tayyor qism saqlanadi, "Qayta urinish" va "Yopish" beriladi (bir xil idem — limit ikki marta yechilmaydi)
+        ctrl = null; setBusy(false);
+        if (text) bubble.set(text, true);
+        bubble.status("");
+        const box = h("div", { class: "notice bad retry-box" }, h("span", {}, reason || "Javob uzildi."), " ",
+          h("button", { class: "btn sm", type: "button", onclick: () => { box.remove(); if (text) { messages.push({ role: "assistant", content: text }); messages.push({ role: "user", content: "Javobingiz uzilib qoldi. To‘xtagan joydan davom ettiring." }); } bubble.remove(); answer({ fromVoice, speaker, idem }); } }, icon("refresh"), "Qayta urinish"),
+          h("button", { class: "btn sm ghost", type: "button", onclick: () => box.remove() }, "Yopish"));
+        bubble.body().append(box);
+        if (text) { const am = { role: "assistant", content: text, model: modelLabel }; messages.push(am); if (chatId) saveMsg(am); }
+        speaker?.end();
+        return null;
+      }
     }
+    clearInterval(wd);
+    bubble.status("");
     ctrl = null;
     setBusy(false);
     speaker?.end();
@@ -282,7 +315,7 @@ export async function chatView(id = null, query = "") {
   async function imageInChat(prompt, raw) {
     list.append(userBubble(raw));
     const bubble = aiBubble({ loading: true });
-    bubble.status("Creating image…");
+    bubble.status("Rasm chizilmoqda…");
     list.append(bubble);
     scroll();
     try {
@@ -293,7 +326,7 @@ export async function chatView(id = null, query = "") {
       const txt = "Tayyor! Rasmlar bo‘limida ham saqlandi.";
       bubble.set(txt, true, atts);
       await saveMsg({ role: "assistant", content: txt, attachments: atts, model: "AFEKS Image" });
-    } catch (e) { bubble.set("Afsus, hozir bajarib bo‘lmadi: " + e.message, true); }
+    } catch (e) { if (["limit_h6", "limit_d7", "plan"].includes(e.code)) { bubble.remove(); needCredits(e); } else bubble.set("Rasm chizish bosqichida xato: " + e.message, true); }
     scroll();
     return null;
   }
@@ -304,25 +337,45 @@ export async function chatView(id = null, query = "") {
 
 // ---------------------------------------------------------------- ovozli rejim
 function voiceMode(sendFn) {
-  let active = true;
+  let active = true, muted = false;
   const rec = new Recorder();
-  const orb = h("div", { class: "orb" });
-  const status = h("b", { style: { fontSize: "20px" } }, "Tinglayapman…");
-  const said = h("div", { class: "vt" });
+  // Free: bitta suhbatda 15 daqiqa FAOL vaqt; pauza va kutish hisoblanmaydi (TZ-25). Pro/Ultra — cheklovsiz.
+  const freeMin = Number(state.appSettings.plan_limits?.voice?.free_session_minutes ?? 15);
+  const limited = planOf() === "free" && state.profile?.role !== "admin";
+  let activeMs = 0, segStart = 0, warned = false;
+  const startSeg = () => { segStart = Date.now(); };
+  const endSeg = () => { if (segStart) { activeMs += Date.now() - segStart; segStart = 0; } };
+  const leftMs = () => freeMin * 60_000 - activeMs - (segStart ? Date.now() - segStart : 0);
+  const orb = h("div", { class: "orb", role: "button", tabindex: "0", "aria-label": "Gapirayotgan AI ni to‘xtatish" });
+  const status = h("b", { style: { fontSize: "20px" }, "aria-live": "polite" }, "Tinglayapman…");
+  const transcript = h("div", { class: "vt-log", "aria-live": "polite" });
+  const timer = h("span", { class: "vt-timer" });
   const langSel = h("select", { class: "lang-sel dark", "aria-label": "Tilni tanlang", onchange: (e) => saveSettings({ sttLang: e.target.value }) },
     STT_LANGS.map(([v, l]) => h("option", { value: v, selected: (state.settings.sttLang ?? "uz") === v }, l)));
-  const close = () => { active = false; rec.stop(); speech.stop(); ov.remove(); };
-  orb.addEventListener("click", () => { if (orb.classList.contains("speaking")) { speech.stop(); listen(); } });
+  const line = (who, t) => { transcript.append(h("p", { class: who }, h("b", {}, who === "u" ? "Siz: " : "AFEKS: "), t)); transcript.scrollTop = transcript.scrollHeight; };
+  const tick = setInterval(() => {
+    if (!limited) { timer.textContent = ""; return; }
+    const l = Math.max(0, leftMs());
+    timer.textContent = `Qoldi: ${Math.floor(l / 60000)}:${String(Math.floor((l % 60000) / 1000)).padStart(2, "0")}`;
+    if (l < 60_000 && !warned) { warned = true; toast("Ovozli suhbatda 1 daqiqa qoldi — keyin matnli chatda davom etasiz.", ""); }
+    if (l <= 0) { toast("Free tarifda bitta ovozli suhbat 15 daqiqa. Suhbat saqlandi — matnli chatda davom eting yoki yangi ovozli suhbat boshlang."); close(); }
+  }, 1000);
+  const close = () => { active = false; clearInterval(tick); rec.stop(); speech.stop(); ov.remove(); };
+  const interrupt = () => { if (orb.classList.contains("speaking")) { speech.stop(); listen(); } };
+  orb.addEventListener("click", interrupt);
+  orb.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); interrupt(); } });
+  const muteBtn = h("button", { class: "btn vbtn", type: "button", "aria-pressed": "false", onclick: () => { muted = !muted; muteBtn.setAttribute("aria-pressed", String(muted)); muteBtn.replaceChildren(icon(muted ? "speaker" : "mic"), muted ? "Ovozni yoqish" : "Mikrofonni o‘chirish"); if (muted) { rec.stop(); endSeg(); status.textContent = "Mikrofon o‘chiq"; orb.className = "orb"; } else listen(); } }, icon("mic"), "Mikrofonni o‘chirish");
   const ov = h("div", { class: "voice-overlay", role: "dialog", "aria-label": "Ovozli suhbat" },
-    orb, status, said,
-    h("div", { class: "row", style: { justifyContent: "center" } }, h("span", { style: { color: "#9AA69F" } }, "Til:"), langSel,
-      h("button", { class: "btn", type: "button", style: { background: "#121815", color: "#fff", borderColor: "#222B25" }, onclick: () => { speech.stop(); listen(); } }, icon("mic"), "Gapirish"),
-      h("button", { class: "btn", type: "button", style: { background: "#fff", color: "#111" }, onclick: close }, icon("x"), "Yakunlash")),
-    h("small", { style: { color: "#8F9C94" } }, "Gapirib bo‘lgach bir soniya jim turing. AFEKS gapirayotganda doirani bossangiz — to‘xtab sizni tinglaydi."));
+    h("div", { class: "row vt-top" }, h("span", { class: "vt-brand" }, "AFEKS ovozli suhbat"), h("span", { class: "spacer" }), timer),
+    orb, status, transcript,
+    h("div", { class: "row", style: { justifyContent: "center" } }, h("span", { style: { color: "#9AA69F" } }, "Til:"), langSel, muteBtn,
+      h("button", { class: "btn vbtn", type: "button", onclick: () => { speech.stop(); if (!muted) listen(); } }, icon("refresh"), "Qayta tinglash"),
+      h("button", { class: "btn", type: "button", style: { background: "#fff", color: "#111" }, onclick: close }, icon("chat"), "Matnli chatga qaytish")),
+    h("small", { style: { color: "#8F9C94" } }, "Gapirib bo‘lgach bir soniya jim turing. AFEKS gapirayotganda doirani bossangiz — to‘xtab sizni tinglaydi. Ovozli xabarlar limitdan yechilmaydi."));
   document.body.append(ov);
 
   async function listen() {
-    if (!active) return;
+    if (!active || muted) return;
     try {
       orb.className = "orb listening"; status.textContent = "Tinglayapman…";
       await rec.start(async () => {
@@ -332,17 +385,20 @@ function voiceMode(sendFn) {
         try {
           const text = (await transcribe(blob)).trim();
           if (!text) { listen(); return; }
-          said.textContent = "“" + text + "”";
-          const speaker = speech.stream(() => { if (active) listen(); });
+          line("u", text);
+          startSeg();
+          let replyText = "";
+          const speaker = speech.stream(() => { endSeg(); if (active) listen(); });
           let talking = false;
           const origPush = speaker.push;
-          speaker.push = (d) => { if (!talking) { talking = true; orb.className = "orb speaking"; status.textContent = "Gapiryapman…"; } origPush(d); };
+          speaker.push = (d) => { replyText += d; if (!talking) { talking = true; orb.className = "orb speaking"; status.textContent = "Gapiryapman…"; } origPush(d); };
           const reply = await sendFn(text, speaker);
           if (!active) return;
-          if (!reply) { speech.stop(); listen(); return; }
-        } catch (e) { status.textContent = "Xato: " + e.message; setTimeout(listen, 2000); }
+          if (!reply) { endSeg(); speech.stop(); listen(); return; }
+          line("a", reply);
+        } catch (e) { endSeg(); status.textContent = "Xato: " + e.message; setTimeout(listen, 2000); }
       });
-    } catch { status.textContent = "Mikrofonga ruxsat bering"; }
+    } catch { status.textContent = "Mikrofonga ruxsat berilmadi — matnli chatdan foydalaning."; orb.className = "orb"; }
   }
   listen();
 }

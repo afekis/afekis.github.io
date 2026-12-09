@@ -19,10 +19,15 @@ export function renderSlide(deck, s, i, { editable = false, onEdit } = {}) {
     return el;
   };
   const bullets = () => h("ul", { class: "gs-list" }, (s.bullets ?? []).map((b, k) => ed("li", "", b, (v) => { s.bullets[k] = v; })));
-  const img = (cls) => h("div", { class: "gs-img " + cls + (s.image ? "" : " loading"), style: s.image ? { backgroundImage: `url("${s.image}")` } : {} });
+  const img = (cls) => (!s.image && (deck.images === false || s.imageFailed)) ? h("div", { class: "gs-img gs-noimg " + cls }) : h("div", { class: "gs-img " + cls + (s.image ? "" : " loading"), style: s.image ? { backgroundImage: `url("${s.image}")` } : {} });
   const title = (cls = "gs-title") => ed("h2", cls, s.title, (v) => { s.title = v; });
   const sub = () => (s.subtitle ? ed("p", "gs-sub", s.subtitle, (v) => { s.subtitle = v; }) : null);
-  const L = s.layout ?? "split";
+  // Rasm yo'q bo'lsa rasmga ajratilgan maket bo'sh qolmasin (B15, TZ-09.2)
+  const noImg = !s.image && (deck.images === false || s.imageFailed);
+  let L = s.layout ?? "split";
+  if (noImg && ["split", "split-left", "full"].includes(L)) L = (s.cards?.length || (s.bullets ?? []).length >= 3) ? "cards" : "text";
+  // Kontekstsiz raqamlar uchun "stats" o'rniga kartalar (B14)
+  if (L === "stats" && !(s.stats ?? []).some((x) => /\d/.test(String(x.value)))) L = "cards";
   let inner;
   if (L === "cover") inner = [img("gs-bgimg"), h("div", { class: "gs-card gs-cover" }, h("span", { class: "gs-kicker" }, deck.subtitle ?? ""), ed("h1", "gs-h1", s.title || deck.title, (v) => { s.title = v; }), sub())];
   else if (L === "full") inner = [img("gs-bgimg"), h("div", { class: "gs-card gs-bottom" }, title(), sub(), bullets())];
@@ -60,12 +65,12 @@ export async function slidesStudio(deckId) {
   sessionStorage.removeItem("afeks-slides-topic");
   const tplName = h("span", {}, tplById(opts.template).name);
   const costEl = h("small", { class: "muted" });
-  const updCost = () => (costEl.textContent = `≈ ${3 + (opts.images ? opts.count : 0) + (opts.web || opts.rare ? 1 : 0)} kredit`);
+  const updCost = () => (costEl.textContent = `1 prezentatsiya${opts.web || opts.rare ? " + 1 izlanish" : ""}`);
   updCost();
   const toggle = (key, label, hint) => h("label", { class: "tool-toggle" + (opts[key] ? " on" : ""), title: hint, onclick: (e) => { e.preventDefault(); opts[key] = !opts[key]; e.currentTarget.classList.toggle("on", opts[key]); updCost(); } }, h("span", {}, label));
   const go = async () => {
     if (!topic.value.trim()) return topic.focus();
-    const deck = { title: "", subtitle: "", template: opts.template, slides: [], topic: topic.value.trim() };
+    const deck = { title: "", subtitle: "", template: opts.template, slides: [], topic: topic.value.trim(), images: opts.images };
     wrap.innerHTML = "";
     await build(wrap, deck, opts);
   };
@@ -123,7 +128,7 @@ async function build(wrap, deck, opts) {
       running++;
       api("slide-image", { prompt: `${s.image_prompt || s.title}, ${tplById(deck.template).photo}`, aspect: "16:9" })
         .then((d) => { s.image = d.url; const el = stream.children[i]; if (el) el.replaceWith(slideWrap(i)); })
-        .catch((e) => { if (e.code === "credits") needCredits(e); })
+        .catch(() => { s.imageFailed = true; const el = stream.children[i]; if (el) el.replaceWith(slideWrap(i)); })
         .finally(() => { running--; pumpImages(); if (done && !running && !imgQueue.length) finish(); });
     }
   };
@@ -245,15 +250,23 @@ export function present(deck, start = 0) {
   };
   const next = () => { if (i < deck.slides.length - 1) { i++; show(); if (playing) narrate(); } else { playing = false; playBtn.replaceChildren(icon("play")); } };
   const prev = () => { if (i > 0) { i--; show(); if (playing) narrate(); } };
-  const narrate = () => speech.speak(deck.slides[i].narration || deck.slides[i].title, () => playing && setTimeout(next, 500));
-  const playBtn = h("button", { class: "icon-btn", type: "button", "aria-label": "Ovoz bilan avtomatik ko‘rsatish", title: "Diktor ovozi bilan", onclick: () => { playing = !playing; playBtn.replaceChildren(icon(playing ? "stop" : "speaker")); if (playing) narrate(); else speech.stop(); } }, icon("speaker"));
+  const voiceState = h("span", { class: "pvoice", "aria-live": "polite" });
+  const narrate = () => {
+    voiceState.textContent = "🔊 Diktor o‘qimoqda…";
+    speech.speak(deck.slides[i].narration || deck.slides[i].title, () => { voiceState.textContent = playing ? "" : ""; if (playing) setTimeout(next, 600); }, (mode) => { if (mode === "browser") voiceState.textContent = "🔊 Brauzer ovozi (neyron ovoz ishlamadi)"; });
+  };
+  const playBtn = h("button", { class: "icon-btn", type: "button", "aria-label": "Diktor ovozi bilan ko‘rsatish", "aria-pressed": "false", title: "Diktor ovozi bilan (slayd ovoz tugagach almashadi)", onclick: () => {
+    playing = !playing; playBtn.setAttribute("aria-pressed", String(playing));
+    playBtn.replaceChildren(icon(playing ? "stop" : "speaker"));
+    if (playing) narrate(); else { speech.stop(); voiceState.textContent = "⏸ To‘xtatildi"; }
+  } }, icon("speaker"));
   const fsBtn = h("button", { class: "icon-btn", type: "button", "aria-label": "To‘liq ekran", title: "To‘liq ekran", onclick: () => (document.fullscreenElement ? document.exitFullscreen() : ov.requestFullscreen?.()).catch?.(() => {}) }, icon("bolt"));
   const ov = h("div", { class: "present", role: "dialog", "aria-label": "Taqdimot" },
     h("button", { class: "present-exit", type: "button", onclick: close, "aria-label": "Taqdimotdan chiqish" }, icon("x"), "Chiqish (Esc)"),
     stage,
     h("div", { class: "pctl" },
       h("button", { class: "icon-btn", type: "button", "aria-label": "Oldingi", onclick: prev }, icon("left")), counter,
-      h("button", { class: "icon-btn", type: "button", "aria-label": "Keyingi", onclick: next }, icon("right")), playBtn, fsBtn));
+      h("button", { class: "icon-btn", type: "button", "aria-label": "Keyingi", onclick: next }, icon("right")), playBtn, fsBtn, voiceState));
   stage.addEventListener("click", (e) => { if (!e.target.closest("[contenteditable]")) next(); });
   const key = (e) => {
     if (e.key === "Escape") { e.preventDefault(); close(); }
@@ -274,7 +287,15 @@ function printDeck(deck) {
   document.body.append(area);
   const style = h("style", {}, "@page{size:A4 landscape;margin:0}");
   document.head.append(style);
-  setTimeout(() => { window.print(); area.remove(); style.remove(); }, 900);
+  // Rasmlar yuklanib bo'lgach chop etiladi; foydalanuvchiga holat ko'rsatiladi (TZ-09.3)
+  toast("PDF tayyorlanmoqda: ochilgan oynada “PDF sifatida saqlash” ni tanlang.");
+  const urls = deck.slides.map((s) => s.image).filter(Boolean);
+  Promise.all(urls.map((u) => new Promise((r) => { const im = new Image(); im.onload = im.onerror = r; im.src = u; }))).then(() => setTimeout(() => {
+    let ok = true;
+    try { window.print(); } catch { ok = false; }
+    area.remove(); style.remove();
+    toast(ok ? "Chop etish oynasi yopildi. Fayl saqlangan bo‘lsa — Yuklanmalar papkasida." : "PDF oynasi ochilmadi — brauzer ruxsatini tekshiring.", ok ? "" : "bad");
+  }, 300));
 }
 
 async function motionFromDeck(deck) {

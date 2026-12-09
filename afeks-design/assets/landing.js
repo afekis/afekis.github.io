@@ -18,7 +18,8 @@ export function landing() {
   const app = $("#app");
   app.innerHTML = "";
   const lim = state.appSettings.limits ?? {};
-  const costs = state.appSettings.costs ?? {};
+  const PL = state.appSettings.plan_limits?.plans ?? {};
+  const lf = (p, f, u) => { const x = PL[p]?.[f]; return x ? `6 soatda ${x.h6} ${u}, 7 kunda ${x.d7}` : `${u.replace(/^ta /, "")} — limit bilan`; };
   const plan = (id, title, hot, feats) => h("article", { class: "price-card" + (hot ? " hot" : "") },
     h("div", { class: "row" }, h("h3", { style: { fontSize: "22px" } }, title), hot ? h("span", { class: "badge acc" }, "Ko‘p tanlanadi") : null),
     h("div", { class: "p" }, id === "free" ? "0 so‘m" : (() => { const t = (state.appSettings.topup ?? []).find((x) => x.plan === id); return t ? Number(t.amount_uzs).toLocaleString("ru-RU") + " so‘m / oy" : "Admin bilan kelishiladi"; })()),
@@ -35,7 +36,7 @@ export function landing() {
       h("div", { class: "row", style: { justifyContent: "center" } },
         h("a", { class: "btn primary lg", href: state.user ? "#/app" : "#/login?signup=1" }, state.user ? "Davom etish" : "Bepul boshlash"),
         h("a", { class: "btn lg", href: "#imk" }, "Nimalar qila oladi?")),
-      h("p", { class: "muted", style: { margin: 0, fontSize: "14px" } }, `Ro‘yxatdan o‘tganda ${lim.free?.credits_month ?? 30} kredit sovg‘a · Google yoki Telegram bilan 10 soniyada`)),
+      h("p", { class: "muted", style: { margin: 0, fontSize: "14px" } }, "Bepul tarif bilan boshlang · Google, email yoki telefon orqali kirish")),
 
     h("section", { class: "sec", id: "imk" },
       h("h2", {}, "AFEKS nimalar qila oladi"),
@@ -46,12 +47,12 @@ export function landing() {
     h("section", { class: "dark-band", id: "modellar" },
       h("div", { class: "sec" },
         h("h2", {}, "Uch model. Birini biri to‘ldiradi."),
-        h("p", { class: "sub" }, "Bir model javob bermasa, keyingisi aynan to‘xtagan joydan davom ettiradi — javob hech qachon yarim yo‘lda qolmaydi."),
+        h("p", { class: "sub" }, "Har bir model o‘z vazifasiga moslangan: tezkor javob, chuqur tahlil yoki bir necha agentning birgalikdagi ishi."),
         h("div", { class: "models" },
           h("div", { class: "model-card" }, h("span", { class: "badge acc", style: { alignSelf: "flex-start" } }, "Bepul"),
             h("h3", {}, MODELS[0].name), h("p", { style: { margin: 0 } }, "Tez va yengil. Kundalik savollar, matn, tarjima, kod."),
-            h("ul", {}, h("li", {}, "Bir nechta model zanjiri — javob uzilmaydi"), h("li", {}, "Soniyalarda javob"), h("li", {}, "Ovozli suhbat"))),
-          h("div", { class: "model-card pro" }, h("span", { class: "badge acc", style: { alignSelf: "flex-start" } }, `${costs.chat_3_5_pro ?? 1} kredit / javob`),
+            h("ul", {}, h("li", {}, "Kundalik savol va tarjima"), h("li", {}, "Tezkor javob"), h("li", {}, "Ovozli suhbat (bepulda 15 daqiqa)"))),
+          h("div", { class: "model-card pro" }, h("span", { class: "badge acc", style: { alignSelf: "flex-start" } }, "Pro va Ultra"),
             h("h3", {}, MODELS[1].name), h("p", { style: { margin: 0 } }, "Avval tezkor model reja tuzadi, keyin kuchli model chuqur javob yozadi."),
             h("ul", {}, h("li", {}, "Murakkab tahlil, ilmiy ish, biznes-reja"), h("li", {}, "Uzun javoblar (8 000 tokengacha)"), h("li", {}, "Assignmentlarda yozuvchi model")))))),
 
@@ -59,17 +60,17 @@ export function landing() {
       h("div", { style: { maxWidth: "1200px", margin: "0 auto" } },
         h("h2", {}, "Qanday ishlaydi"),
         h("div", { class: "grid", style: { marginTop: "24px" } },
-          [["1", "Kiring", "Google, Telegram yoki email orqali."], ["2", "Yozing yoki gapiring", "Mikrofon tugmasi — ovozingiz matnga aylanadi."], ["3", "Studiyani tanlang", "Chat, rasm, video, slayd yoki assignment."], ["4", "Yuklab oling", "PNG, MP4, WebM, PDF, Word — yoki havola bilan ulashing."]]
+          [["1", "Kiring", "Google, email yoki telefon (kod Telegram’ga keladi)."], ["2", "Yozing yoki gapiring", "Mikrofon tugmasi — ovozingiz matnga aylanadi."], ["3", "Studiyani tanlang", "Chat, rasm, video, slayd yoki assignment."], ["4", "Yuklab oling", "PNG, MP4, WebM, PDF, Word — yoki havola bilan ulashing."]]
             .map(([n, t, d]) => h("div", { class: "col", style: { borderTop: "2px solid var(--ink)", paddingTop: "14px" } },
               h("b", { style: { color: "var(--accent)", fontFamily: "var(--display)" } }, n + "-qadam"), h("b", { style: { fontSize: "18px" } }, t), h("span", { class: "muted" }, d)))))),
 
     h("section", { class: "sec", id: "narx" },
       h("h2", {}, "Tariflar"),
-      h("p", { class: "sub" }, "Oylik tarif yoki faqat kerakli kreditni sotib oling. Promo-kod bilan Pro’ni bepul sinab ko‘ring."),
+      h("p", { class: "sub" }, "Har bir imkoniyat uchun 6 soatlik va 7 kunlik limit bor — limit tugasa, vaqti kelganda o‘zi tiklanadi. Promo-kod bilan Pro’ni sinab ko‘rishingiz mumkin."),
       h("div", { class: "grid" },
-        plan("free", "Bepul", false, [`${lim.free?.credits_month ?? 30} kredit`, `Daqiqasiga ${lim.free?.per_minute ?? 6}, kuniga ${lim.free?.per_day ?? 60} so‘rov`, "AFEKS 2.5 cheksiz", "Rasm, slayd, assignment"]),
-        plan("pro", "Pro", true, [`${lim.pro?.credits_month ?? 600} kredit / oy`, `Daqiqasiga ${lim.pro?.per_minute ?? 20} so‘rov`, "AFEKS 3.1 Pro", "AI video", "Ustuvor navbat"]),
-        plan("ultra", "Ultra", false, [`${lim.ultra?.credits_month ?? 3000} kredit / oy`, `Daqiqasiga ${lim.ultra?.per_minute ?? 60} so‘rov`, "AFEKS 3.5 Pro — eng kuchli", "Klon ovoz, uzun assignmentlar"]))),
+        plan("free", "Bepul", false, [lf("free", "chat", "ta xabar"), lf("free", "image", "ta rasm"), lf("free", "slides", "ta prezentatsiya"), "AI video — 10 soniyagacha", "Ovozli suhbat — 15 daqiqa"]),
+        plan("pro", "Pro", true, [lf("pro", "chat", "ta xabar"), lf("pro", "image", "ta rasm"), MODELS[1].name, "AI video — 30 soniyagacha", "Chuqur manbali ilmiy ish"]),
+        plan("ultra", "Ultra", false, [lf("ultra", "chat", "ta xabar"), lf("ultra", "image", "ta rasm"), (MODELS[2]?.name ?? "AFEKS 3.5 Pro") + " — multi-agent", "AI video — 60 soniyagacha", "Klon ovoz"]))),
 
     h("section", { class: "sec" }, h("div", { class: "cta-box" },
       h("h2", {}, "Birinchi prezentatsiyangizni hoziroq yarating"),
@@ -242,28 +243,12 @@ export async function login(query = "") {
   };
   drawEmail(); drawPhone(); drawSeg();
 
-  // Telegram widget (ixtiyoriy, domen BotFather’da ulangan bo‘lsa ishlaydi)
-  const tgBox = h("div", { class: "tg-widget" });
-  window.onTelegramAuth = async (user) => {
-    try { const r = await fetch(`${CONFIG.SUPABASE_URL}/functions/v1/afeks/telegram-auth`, { method: "POST", headers: { "Content-Type": "application/json", apikey: CONFIG.SUPABASE_ANON_KEY, Authorization: `Bearer ${CONFIG.SUPABASE_ANON_KEY}` }, body: JSON.stringify(user) });
-      const d = await r.json(); if (!r.ok) throw new Error(d.error || "Telegram xatosi"); await finishWithHash(d.token_hash);
-    } catch (e) { showErr("Telegram orqali kirib bo‘lmadi: " + e.message); }
-  };
-  if (CONFIG.TELEGRAM_BOT) {
-    const sc = document.createElement("script");
-    sc.async = true; sc.src = "https://telegram.org/js/telegram-widget.js?22";
-    sc.setAttribute("data-telegram-login", CONFIG.TELEGRAM_BOT); sc.setAttribute("data-size", "medium"); sc.setAttribute("data-radius", "14");
-    sc.setAttribute("data-onauth", "onTelegramAuth(user)"); sc.setAttribute("data-request-access", "write");
-    tgBox.append(sc);
-  }
-
   const card = h("div", { class: "card2" },
     h("div", { style: { display: "flex", justifyContent: "center" } }, starLogo("welcome-mark")),
     h("h1", {}, signup ? "AFEKS’ga xush kelibsiz" : "Qaytganingizdan xursandmiz"),
-    h("p", { class: "sub" }, signup ? "Akkaunt oching — bepul kreditlar sovg‘a." : "Davom etish uchun kiring yoki ro‘yxatdan o‘ting."),
+    h("p", { class: "sub" }, signup ? "Akkaunt oching — bepul tarif darhol ishlaydi." : "Davom etish uchun kiring yoki ro‘yxatdan o‘ting."),
     errBox, okBox, googleBox,
     h("div", { class: "or" }, "yoki"), seg, pane,
-    h("div", { class: "or" }, "Telegram akkaunti bilan"), tgBox,
     h("div", { class: "auth-feats" }, ["Chat", "Rasm", "Video", "Prezentatsiya", "Assignment", "Ovozli suhbat"].map((t) => h("span", {}, t))));
 
   app.append(h("div", { class: "auth2" },

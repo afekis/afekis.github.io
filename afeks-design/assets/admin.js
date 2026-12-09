@@ -270,23 +270,26 @@ async function payments(b) {
 
 // ---------------------------------------------------------------- Promo
 async function promo(b) {
-  const f = { code: "", credits: 50, plan: "", plan_days: 0, max_uses: 100, expires_at: "", note: "" };
+  const f = { code: "", credits: 0, plan: "", plan_days: 0, bonus_feature: "", bonus_units: 0, bonus_days: 7, max_uses: 100, expires_at: "", note: "" };
+  const FEATS = Object.entries((await adm("settings-get").catch(() => ({}))).plan_limits?.features ?? {});
   const inp = (k, l, type = "text") => { const el = h("input", { class: "input", type, oninput: (e) => (f[k] = type === "number" ? Number(e.target.value) : e.target.value) }); el.value = f[k]; return h("label", { class: "field" }, l, el); };
   const list = h("div", {});
   b.append(h("div", { class: "card col" }, h("b", {}, "Yangi promo-kod"),
-    h("div", { class: "row" }, inp("code", "Kod (bo‘sh — avtomatik)"), inp("credits", "Kredit", "number"), h("label", { class: "field" }, "Tarif", h("select", { class: "select", onchange: (e) => (f.plan = e.target.value) }, [["", "—"], ["pro", "Pro"], ["ultra", "Ultra"]].map(([v, l]) => h("option", { value: v }, l)))),
+    h("div", { class: "row" }, inp("code", "Kod (bo‘sh — avtomatik)"), h("label", { class: "field" }, "Tarif", h("select", { class: "select", onchange: (e) => (f.plan = e.target.value) }, [["", "—"], ["pro", "Pro"], ["ultra", "Ultra"]].map(([v, l]) => h("option", { value: v }, l)))),
       inp("plan_days", "Tarif kunlari", "number"), inp("max_uses", "Necha marta", "number"), inp("expires_at", "Tugash vaqti", "datetime-local")),
+    h("div", { class: "row" }, h("label", { class: "field" }, "Qo‘shimcha limit (imkoniyat)", h("select", { class: "select", onchange: (e) => (f.bonus_feature = e.target.value) }, [["", "—"], ...FEATS.map(([k, v]) => [k, v?.label ?? k])].map(([v, l]) => h("option", { value: v }, l)))),
+      inp("bonus_units", "Qo‘shimcha birlik", "number"), inp("bonus_days", "Bonus amal qilish kunlari", "number")),
     inp("note", "Izoh"),
     h("div", {}, h("button", { class: "btn primary", type: "button", onclick: safe(async () => {
       const code = f.code.trim() || "AFEKS-" + Math.random().toString(36).slice(2, 8).toUpperCase();
-      await adm("promo-save", { ...f, code, plan: f.plan || null, expires_at: f.expires_at ? new Date(f.expires_at).toISOString() : null });
+      await adm("promo-save", { ...f, code, plan: f.plan || null, bonus_feature: f.bonus_feature || null, bonus_units: f.bonus_feature ? f.bonus_units : null, bonus_days: f.bonus_feature ? f.bonus_days : null, expires_at: f.expires_at ? new Date(f.expires_at).toISOString() : null });
       toast("Yaratildi: " + code); load();
     }) }, icon("plus"), "Yaratish"))), h("div", { style: { marginTop: "16px" } }, list));
   async function load() {
     const d = await adm("promos").catch(() => []);
     list.replaceChildren(h("div", { class: "tbl-wrap" }, h("table", { class: "tbl" },
       h("thead", {}, h("tr", {}, ["Kod", "Beradi", "Ishlatilgan", "Muddat", "Holat", ""].map((t) => h("th", {}, t)))),
-      h("tbody", {}, d.map((c) => h("tr", {}, h("td", { class: "mono" }, h("b", {}, c.code)), h("td", {}, `${c.credits} kredit${c.plan ? ` + ${c.plan} ${c.plan_days} kun` : ""}`),
+      h("tbody", {}, d.map((c) => h("tr", {}, h("td", { class: "mono" }, h("b", {}, c.code)), h("td", {}, [c.plan ? `${c.plan} ${c.plan_days} kun` : "", c.bonus_feature ? `+${c.bonus_units} ${c.bonus_feature} (${c.bonus_days} kun)` : ""].filter(Boolean).join(" · ") || "—"),
         h("td", {}, `${c.used_count}/${c.max_uses ?? "∞"}`), h("td", { class: "muted" }, c.expires_at ? fmtDate(c.expires_at) : "—"),
         h("td", {}, h("span", { class: "badge " + (c.active ? "ok" : "") }, c.active ? "faol" : "o‘chiq")),
         h("td", {}, h("div", { class: "row", style: { flexWrap: "nowrap" } },
@@ -306,6 +309,18 @@ async function pricing(b) {
   const limits = JSON.parse(JSON.stringify(s.limits ?? {}));
   let topup = JSON.parse(JSON.stringify(s.topup ?? []));
   const plans = JSON.parse(JSON.stringify(s.plans ?? {}));
+  const PLc = JSON.parse(JSON.stringify(s.plan_limits ?? { version: 1, features: {}, plans: {} }));
+  PLc.plans ??= {}; PLc.voice ??= { free_session_minutes: 15 };
+  const featRows = Object.entries(PLc.features ?? {});
+  const limCell = (p, f, k) => { PLc.plans[p] ??= {}; PLc.plans[p][f] ??= { h6: 0, d7: 0 }; return num(PLc.plans[p][f], k, "70px"); };
+  const limitsCard = h("div", { class: "card col" }, h("b", {}, "Limitlar: 6 soat / 7 kun (har imkoniyat alohida)"),
+    h("small", { class: "muted" }, "0 / 0 — shu tarifda yopiq. Birliklar: video va motion — soniya, qolganlari — dona."),
+    h("div", { class: "tbl-wrap" }, h("table", { class: "tbl limits-tbl" },
+      h("thead", {}, h("tr", {}, h("th", {}, "Imkoniyat"), ...["free", "pro", "ultra"].map((p) => h("th", { colspan: "2" }, p + " (6 soat · 7 kun)")))),
+      h("tbody", {}, featRows.map(([f, meta]) => h("tr", {}, h("td", {}, meta?.label ?? f, meta?.unit ? h("small", { class: "muted" }, ` (${meta.unit})`) : null),
+        ...["free", "pro", "ultra"].flatMap((p) => [h("td", {}, limCell(p, f, "h6")), h("td", {}, limCell(p, f, "d7"))])))))),
+    h("label", { class: "field", style: { maxWidth: "260px" } }, "Bepul ovozli sessiya (daqiqa)", num(PLc.voice, "free_session_minutes")),
+    h("div", {}, h("button", { class: "btn primary", type: "button", onclick: () => { PLc.version = Number(PLc.version ?? 1) + 1; save("plan_limits", PLc); } }, "Limitlarni saqlash")));
   const num = (obj, k, w = "90px") => { const el = h("input", { class: "input", type: "number", min: "0", value: obj[k] ?? 0, style: { width: w }, oninput: (e) => (obj[k] = Number(e.target.value)) }); return el; };
   const tbox = h("div", {});
   const drawTopup = () => tbox.replaceChildren(h("div", { class: "tbl-wrap" }, h("table", { class: "tbl" },
@@ -321,11 +336,11 @@ async function pricing(b) {
       h("button", { class: "btn primary sm", type: "button", onclick: () => save("topup", topup.map((t) => ({ ...t, plan: t.plan || undefined, plan_days: t.plan ? t.plan_days || 30 : undefined }))) }, "Saqlash")));
   drawTopup();
   const pinfo = h("textarea", { class: "textarea", rows: "4" }); pinfo.value = typeof s.payment_info === "string" ? s.payment_info : "";
-  b.append(
-    h("div", { class: "card col" }, h("b", {}, "Narxlar (kredit)"),
+  b.append(limitsCard,
+    h("div", { class: "card col", style: { marginTop: "14px" } }, h("b", {}, "Eski kredit narxlari (faqat tarix uchun)"),
       h("div", { class: "adm-costs" }, COSTS.map(([k, l]) => h("label", { class: "field" }, l, num(costs, k)))),
       h("div", {}, h("button", { class: "btn primary", type: "button", onclick: () => save("costs", costs) }, "Saqlash"))),
-    h("div", { class: "card col", style: { marginTop: "14px" } }, h("b", {}, "Tarif limitlari"),
+    h("div", { class: "card col", style: { marginTop: "14px" } }, h("b", {}, "Texnik cheklovlar va narx matni"),
       h("div", { class: "tbl-wrap" }, h("table", { class: "tbl" }, h("thead", {}, h("tr", {}, ["Tarif", "Daqiqasiga", "Kuniga", "Kredit/oy", "Narx matni"].map((t) => h("th", {}, t)))),
         h("tbody", {}, ["free", "pro", "ultra"].map((p) => { limits[p] ??= {}; plans[p] ??= {}; return h("tr", {}, h("td", {}, h("span", { class: "plan-badge plan-" + p }, p)), h("td", {}, num(limits[p], "per_minute")), h("td", {}, num(limits[p], "per_day")), h("td", {}, num(limits[p], "credits_month")),
           h("td", {}, h("input", { class: "input", value: plans[p].price ?? "", oninput: (e) => (plans[p].price = e.target.value) }))); })))),

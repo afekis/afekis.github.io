@@ -1,9 +1,26 @@
 // Video — 1) Motion video (kod orqali: AI ssenariy + AI rasmlar + ovoz + animatsiya), 2) AI generativ video
-import { h, icon, state, sb, toast, api, ago, VOICES } from "./core.js";
+import { h, icon, state, sb, toast, api, ago, VOICES, myUsage, usageOf, leftOf, planOf, fmtLocal } from "./core.js";
 import { shell, needCredits } from "./shell.js";
 import { renderMotion } from "./motion.js";
 
-const costOf = (k) => Number(state.appSettings.costs?.[k] ?? 0);
+/** Radio semantikasi bilan segment tanlov (B18): klaviatura ← → bilan ham ishlaydi. */
+function radios(label, options, value, onChange) {
+  const el = h("div", { class: "seg", role: "radiogroup", "aria-label": label });
+  const draw = () => el.replaceChildren(...options.map(([v, l, dis]) => h("button", { type: "button", role: "radio", "aria-checked": String(v === value), tabindex: v === value ? "0" : "-1", disabled: !!dis, title: dis || "", class: v === value ? "on" : "",
+    onclick: () => { value = v; draw(); onChange(v); },
+    onkeydown: (e) => { const en = options.filter((o) => !o[2]); const i = en.findIndex((o) => o[0] === value); if (e.key === "ArrowRight" || e.key === "ArrowDown") { e.preventDefault(); value = en[(i + 1) % en.length][0]; } else if (e.key === "ArrowLeft" || e.key === "ArrowUp") { e.preventDefault(); value = en[(i - 1 + en.length) % en.length][0]; } else return; draw(); onChange(value); el.querySelector('[aria-checked="true"]')?.focus(); } },
+    l, dis ? h("span", { class: "lock-mini" }, " 🔒") : null)));
+  draw();
+  return el;
+}
+async function limitLine(feature, need) {
+  try {
+    const st = usageOf(await myUsage(), feature);
+    if (!st) return "";
+    if (st.admin) return `Sarflanadi: ${need} ${st.unit} (admin — cheklanmagan)`;
+    return `Sarflanadi: ${need} ${st.unit}. Qoldi: 6 soatda ${Math.max(0, st.h6 - st.used_h6)}, 7 kunda ${Math.max(0, st.d7 - st.used_d7)} ${st.unit}.`;
+  } catch { return ""; }
+}
 const ANIMS = [["zoom-in", "Yaqinlashish"], ["zoom-out", "Uzoqlashish"], ["pan-left", "Chapga suzish"], ["pan-right", "O‘ngga suzish"], ["slide-up", "Pastdan chiqish"], ["split", "Ikkiga bo‘lingan"], ["kinetic", "Kinetik matn"]];
 const IDEAS = ["AFEKS Design uchun 30 soniyalik reklama", "Samarqand haqida turistik rolik", "Qahvaxona ochilishi — Instagram Reels", "Sun’iy intellekt nima? 5 sahnada tushuntirish", "Onlayn do‘kon chegirma aksiyasi"];
 
@@ -31,20 +48,31 @@ export async function videoStudio() {
   const drawTabs = () => tabs.replaceChildren(...[["motion", "Motion video (kod + rasm + ovoz)"], ["ai", "AI generativ video"]].map(([v, l]) =>
     h("button", { type: "button", class: v === tab ? "on" : "", onclick: () => { tab = v; sessionStorage.setItem("afeks-video-tab", v); drawTabs(); draw(); } }, l)));
   const draw = () => { body.innerHTML = ""; (tab === "motion" ? motionTab : aiTab)(body); };
-  wrap.append(h("div", { class: "gamma-hero" }, h("h1", {}, "Video yarating"), h("p", { class: "muted" }, "Motion video: AI ssenariy yozadi, har sahnaga rasm chizadi, diktor o‘qiydi va brauzer kod orqali animatsiyani yig‘adi."), tabs), body);
-  drawTabs(); draw();
+  const desc = h("p", { class: "muted", "aria-live": "polite" });
+  const DESC = {
+    motion: "Motion video: AI ssenariy yozadi, har sahnaga rasm chizadi (yoki faqat matnli animatsiya), diktor o‘qiydi va brauzer kod orqali aynan tanlangan davomiylikdagi videoni yig‘adi. Limit birligi — video soniyasi.",
+    ai: "AI generativ video: harakatni model (Wan 2.2) yaratadi. Avval storyboard tuziladi, siz tasdiqlaysiz, keyin 5 soniyalik kadrlar ketma-ket yaratiladi — har keyingisi oldingisining oxirgi kadridan davom etadi — va tanlangan uzunlikda montaj qilinadi. Limit birligi — video soniyasi.",
+  };
+  const draw2 = draw;
+  const drawAll = () => { desc.textContent = DESC[tab]; draw2(); };
+  tabs.addEventListener("click", () => setTimeout(() => (desc.textContent = DESC[tab]), 0));
+  wrap.append(h("div", { class: "gamma-hero" }, h("h1", {}, "Video yarating"), desc, tabs), body);
+  drawTabs(); drawAll();
 }
 
 // ---------------------------------------------------------------- MOTION
 function motionTab(root) {
-  const opts = { scenes: 6, aspect: "16:9", language: "o‘zbek (lotin)", style: "zamonaviy, dinamik", voice: state.settings.voice ?? "Kore", withVoice: true, mode: "image", ask: true };
+  const opts = { duration: 30, aspect: "16:9", language: "o‘zbek (lotin)", style: "zamonaviy, dinamik", voice: state.settings.voice ?? "Kore", withVoice: true, mode: "image", ask: true };
   const topic = h("textarea", { class: "gamma-input", rows: "2", placeholder: "Video nima haqida? Masalan: yangi qahvaxona ochilishi uchun 30 soniyalik Reels" });
   topic.value = sessionStorage.getItem("afeks-video-topic") ?? "";
   sessionStorage.removeItem("afeks-video-topic");
   const work = h("div", {});
-  const btn = h("button", { class: "btn primary", type: "submit" }, icon("bolt"), `Ssenariy yozish · ${costOf("motion")} kredit`);
+  const btn = h("button", { class: "btn primary", type: "submit" }, icon("bolt"), "Ssenariy yozish");
+  const lim = h("small", { class: "muted" });
+  const updLim = async () => (lim.textContent = await limitLine("motion", opts.duration));
+  updLim();
   const voiceSel = h("select", { class: "pill-sel", "aria-label": "Ovoz", onchange: (e) => (opts.voice = e.target.value) }, VOICES.map(([v, l]) => h("option", { value: v, selected: v === opts.voice }, l)));
-  sb.from("voices").select("id,name").eq("user_id", state.user.id).then(({ data }) => (data ?? []).forEach((v) => voiceSel.append(h("option", { value: "clone:" + v.id, selected: opts.voice === "clone:" + v.id }, "🎙 " + v.name + " (klon)"))));
+  if (String(state.appSettings.clone_url ?? "").trim()) sb.from("voices").select("id,name").eq("user_id", state.user.id).then(({ data }) => (data ?? []).forEach((v) => voiceSel.append(h("option", { value: "clone:" + v.id, selected: opts.voice === "clone:" + v.id }, "🎙 " + v.name + " (klon)"))));
 
   const form = h("form", { class: "gamma-box", onsubmit: async (e) => {
     e.preventDefault();
@@ -58,7 +86,8 @@ function motionTab(root) {
         if (questions?.length) { answers = await askQuestions(work, questions); if (!answers) { work.replaceChildren(); return; } }
       }
       work.replaceChildren(h("div", { class: "loading-box" }, h("div", { class: "spinner" }), h("span", {}, "Ssenariy yozilmoqda…")));
-      const d = await api("motion-script", { prompt: topic.value, scenes: opts.scenes, aspect: opts.aspect, language: opts.language, style: opts.style, mode: opts.mode, answers });
+      const scenes = Math.min(12, Math.max(4, Math.round(opts.duration / 5)));
+      const d = await api("motion-script", { prompt: topic.value, scenes, duration: opts.duration, aspect: opts.aspect, language: opts.language, style: opts.style, mode: opts.mode, answers, idem: crypto.randomUUID?.() });
       storyboard(work, d.script, opts);
     } catch (er) { work.replaceChildren(h("div", { class: "notice bad" }, er.message)); needCredits(er); }
     finally { btn.disabled = false; }
@@ -66,11 +95,11 @@ function motionTab(root) {
     h("div", { class: "row", style: { gap: "8px" } },
       h("div", { class: "seg" }, ...(() => { const b = [["image", "Rasmli"], ["text", "Matnli (kinetik)"]].map(([v, l]) => h("button", { type: "button", class: v === opts.mode ? "on" : "", onclick: (e) => { opts.mode = v; b.forEach((x) => x.classList.remove("on")); e.currentTarget.classList.add("on"); } }, l)); return b; })()),
       h("label", { class: "tool-toggle on", title: "Boshlashdan oldin AI aniqlashtiruvchi savollar beradi", onclick: (e) => { e.preventDefault(); opts.ask = !opts.ask; e.currentTarget.classList.toggle("on", opts.ask); } }, h("span", {}, "Savollar")),
-      h("select", { class: "pill-sel", "aria-label": "Sahnalar", onchange: (e) => (opts.scenes = +e.target.value) }, [4, 5, 6, 8, 10].map((n) => h("option", { value: n, selected: n === opts.scenes }, `${n} sahna`))),
+      h("select", { class: "pill-sel", "aria-label": "Davomiylik", onchange: (e) => { opts.duration = +e.target.value; updLim(); } }, [[20, "20 soniya"], [30, "30 soniya"], [60, "1 daqiqa"], [90, "1,5 daqiqa"]].map(([v, l]) => h("option", { value: v, selected: v === opts.duration }, l))),
       h("select", { class: "pill-sel", "aria-label": "Format", onchange: (e) => (opts.aspect = e.target.value) }, [["16:9", "16:9 YouTube"], ["9:16", "9:16 Reels/TikTok"], ["1:1", "1:1 Post"]].map(([v, l]) => h("option", { value: v }, l))),
       h("select", { class: "pill-sel", "aria-label": "Til", onchange: (e) => (opts.language = e.target.value) }, ["o‘zbek (lotin)", "o‘zbek (kirill)", "rus", "ingliz"].map((l) => h("option", {}, l))),
       h("select", { class: "pill-sel", "aria-label": "Uslub", onchange: (e) => (opts.style = e.target.value) }, ["zamonaviy, dinamik", "kinematik, dramatik", "minimal, toza", "yorqin, quvnoq", "korporativ, ishonchli", "hashamatli, oltin"].map((l) => h("option", {}, l))),
-      voiceSel, h("span", { class: "spacer" }), btn));
+      voiceSel, h("span", { class: "spacer" }), btn), lim);
   root.append(form, h("div", { class: "quick" }, IDEAS.map((t) => h("button", { type: "button", class: "chip", onclick: () => { topic.value = t; topic.focus(); } }, t))), work);
 }
 
@@ -170,7 +199,7 @@ function storyboard(root, script, opts) {
       const r = await renderMotion({ scenes, theme, aspect: opts.aspect, withVoice: opts.withVoice, voice: opts.voice, canvas, onProgress: (p, l) => { bar.style.width = Math.round(p * 100) + "%"; rstat.textContent = l; } });
       const name = `${(script.title || "afeks-video").replace(/[^\w\s-]/g, "").trim().slice(0, 40) || "afeks-video"}.${r.ext}`;
       result.replaceChildren(h("video", { src: r.url, controls: true, autoplay: true, playsinline: true, class: "motion-canvas", style: { aspectRatio: asp } }),
-        h("div", { class: "row" }, h("a", { class: "btn primary", href: r.url, download: name }, icon("download"), `${r.ext.toUpperCase()} yuklab olish`), h("small", { class: "muted" }, `${Math.round(r.duration)} soniya · ${opts.aspect}`)));
+        h("div", { class: "row" }, h("a", { class: "btn primary", href: r.url, download: name }, icon("download"), `${r.ext.toUpperCase()} yuklab olish`), h("small", { class: "muted" }, `${r.duration.toFixed(1)} soniya (tanlangan: ${opts.duration} s) · ${opts.aspect}`)));
     } catch (e) { rstat.textContent = "Xato: " + e.message; }
     finally { renderBtn.disabled = false; }
   };
@@ -182,42 +211,193 @@ function storyboard(root, script, opts) {
   upd();
 }
 
-// ---------------------------------------------------------------- AI generativ video
+// ---------------------------------------------------------------- AI generativ video (TZ-08): storyboard → kadrlar → aniq montaj
+const MAXV = { free: 10, pro: 30, ultra: 60 };
+const JOBKEY = "afeks-video-job";
+
+async function lastFrame(url) {
+  const v = h("video", { crossOrigin: "anonymous", muted: true, playsInline: true, preload: "auto" });
+  v.src = url;
+  await new Promise((res, rej) => { v.onloadedmetadata = res; v.onerror = () => rej(new Error("klip yuklanmadi")); });
+  v.currentTime = Math.max(0, v.duration - 0.06);
+  await new Promise((res) => (v.onseeked = res));
+  const c = h("canvas", { width: v.videoWidth, height: v.videoHeight });
+  c.getContext("2d").drawImage(v, 0, 0);
+  const blob = await new Promise((res) => c.toBlob(res, "image/jpeg", 0.92));
+  const path = `${state.user.id}/video_frames/${Date.now()}.jpg`;
+  const { error } = await sb.storage.from("media").upload(path, blob, { contentType: "image/jpeg" });
+  if (error) throw new Error("Kadr saqlanmadi: " + error.message);
+  return sb.storage.from("media").getPublicUrl(path).data.publicUrl;
+}
+
+/** Kliplarni ketma-ket canvasga chizib, aynan total soniyalik fayl yozadi (±0,1 s). */
+async function stitch(clips, slot, aspect, onProgress) {
+  const [W, H] = aspect === "9:16" ? [720, 1280] : aspect === "1:1" ? [960, 960] : [1280, 720];
+  const c = h("canvas", { width: W, height: H });
+  const ctx = c.getContext("2d");
+  const stream = c.captureStream(30);
+  const mime = ["video/mp4;codecs=avc1", "video/mp4", "video/webm;codecs=vp9", "video/webm"].find((t) => MediaRecorder.isTypeSupported(t));
+  const rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 7_000_000 });
+  const chunks = [];
+  rec.ondataavailable = (e) => e.data.size && chunks.push(e.data);
+  const vids = await Promise.all(clips.map((u) => new Promise((res, rej) => { const v = h("video", { crossOrigin: "anonymous", muted: true, playsInline: true, preload: "auto" }); v.src = u; v.oncanplaythrough = () => res(v); v.onerror = () => rej(new Error("klip yuklanmadi")); })));
+  rec.start(250);
+  const total = slot * vids.length;
+  const t0 = performance.now();
+  for (let i = 0; i < vids.length; i++) {
+    const v = vids[i];
+    v.playbackRate = Math.max(0.5, Math.min(1.5, v.duration / slot));
+    v.currentTime = 0;
+    await v.play();
+    const start = t0 + i * slot * 1000;
+    await new Promise((res) => {
+      const draw = () => {
+        const now = performance.now();
+        const r = Math.max(W / v.videoWidth, H / v.videoHeight);
+        const iw = v.videoWidth * r, ih = v.videoHeight * r;
+        ctx.fillStyle = "#000"; ctx.fillRect(0, 0, W, H);
+        ctx.drawImage(v, (W - iw) / 2, (H - ih) / 2, iw, ih);
+        onProgress?.((now - t0) / 1000 / total);
+        if (now - start >= slot * 1000) { v.pause(); res(); } else requestAnimationFrame(draw);
+      };
+      draw();
+    });
+  }
+  rec.stop();
+  await new Promise((r) => (rec.onstop = r));
+  const blob = new Blob(chunks, { type: mime.split(";")[0] });
+  return { blob, ext: mime.includes("mp4") ? "mp4" : "webm", seconds: (performance.now() - t0) / 1000 };
+}
+
 function aiTab(root) {
-  const opts = { duration: 5, aspect: "16:9", image_url: "" };
-  const prompt = h("textarea", { class: "gamma-input", rows: "2", placeholder: "Masalan: Registon ustida dron uchmoqda, quyosh botishi, sekin kamera" });
+  const plan = state.profile?.role === "admin" ? "ultra" : planOf();
+  const max = MAXV[plan] ?? 10;
+  const opts = { duration: 10, aspect: "16:9", ask: true };
+  const prompt = h("textarea", { class: "gamma-input", rows: "2", placeholder: "Masalan: Registon maydonida tong, kamera sekin yaqinlashadi, kaptarlar uchib o‘tadi" });
   const out = h("div", {});
   const gal = h("div", {});
-  const imgName = h("small", { class: "muted" });
-  const btn = h("button", { class: "btn primary", type: "submit" }, icon("video"), `Yaratish · ${costOf("video")} kredit`);
-  const upload = h("input", { type: "file", accept: "image/*", class: "hidden", onchange: async (e) => {
-    const f = e.target.files[0]; if (!f) return;
-    const path = `${state.user.id}/upload-${Date.now()}.${f.name.split(".").pop()}`;
-    const { error } = await sb.storage.from("media").upload(path, f, { contentType: f.type });
-    if (error) return toast("Yuklanmadi: " + error.message, "bad");
-    opts.image_url = sb.storage.from("media").getPublicUrl(path).data.publicUrl;
-    imgName.textContent = "Rasm: " + f.name;
-  } });
+  const lim = h("small", { class: "muted" });
+  const updLim = async () => (lim.textContent = await limitLine("video", opts.duration));
+  const btn = h("button", { class: "btn primary", type: "submit" }, icon("video"), "Storyboard tuzish");
   root.append(h("form", { class: "gamma-box", onsubmit: async (e) => {
     e.preventDefault();
     if (!prompt.value.trim()) return prompt.focus();
     btn.disabled = true;
-    out.replaceChildren(h("div", { class: "loading-box" }, h("div", { class: "spinner" }), h("span", {}, "Video yaratilmoqda… 30 soniyadan 2 daqiqagacha. Sahifani yopmang.")));
     try {
-      const d = await api("video", { prompt: prompt.value, duration: opts.duration, aspect: opts.aspect, image_url: opts.image_url || null });
-      out.replaceChildren(h("div", { class: "col" }, h("video", { src: d.url, controls: true, autoplay: true, playsinline: true, style: { width: "100%", maxWidth: "820px", borderRadius: "16px" } }),
-        h("a", { class: "btn", href: d.url, download: "", target: "_blank", rel: "noopener" }, icon("download"), "Yuklab olish")));
-      myVideos(gal);
-    } catch (er) {
-      out.replaceChildren(h("div", { class: "notice bad" }, er.message, h("br"), "Generativ video serverlari band bo‘lsa, Motion video har doim ishlaydi."));
-      needCredits(er);
-    } finally { btn.disabled = false; }
+      let answers = [];
+      if (opts.ask) {
+        out.replaceChildren(h("div", { class: "loading-box" }, h("div", { class: "spinner" }), "Aniqlashtiruvchi savollar…"));
+        const { questions } = await api("video-questions", { prompt: prompt.value }).catch(() => ({ questions: [] }));
+        if (questions?.length) { answers = await askQuestions(out, questions); if (!answers) { out.replaceChildren(); return; } }
+      }
+      out.replaceChildren(h("div", { class: "loading-box" }, h("div", { class: "spinner" }), "Storyboard tuzilmoqda (reja bosqichi)…"));
+      const d = await api("video-plan", { prompt: prompt.value, duration: opts.duration, aspect: opts.aspect, answers, idem: crypto.randomUUID?.() });
+      localStorage.setItem(JOBKEY, d.job_id);
+      runJob(out, d.job_id, gal);
+    } catch (er) { out.replaceChildren(h("div", { class: "notice bad" }, er.message)); needCredits(er); }
+    finally { btn.disabled = false; }
   } }, prompt,
     h("div", { class: "row", style: { gap: "10px" } },
-      seg([[5, "5 s"], [8, "8 s"], [10, "10 s"]], opts.duration, (v) => (opts.duration = v)),
-      seg([["16:9", "16:9"], ["9:16", "9:16"], ["1:1", "1:1"]], opts.aspect, (v) => (opts.aspect = v)),
-      h("button", { class: "btn ghost", type: "button", onclick: () => upload.click() }, icon("clip"), "Rasmni jonlantirish"), upload, imgName,
-      h("span", { class: "spacer" }), btn)),
+      h("span", { class: "muted", style: { fontSize: "13px" } }, "Davomiylik:"),
+      radios("Davomiylik", [10, 20, 30, 60].map((v) => [v, v < 60 ? `${v} s` : "1 daq", v > max ? `${PLAN_LABEL(v)} tarifda` : ""]), opts.duration, (v) => { opts.duration = v; updLim(); }),
+      h("span", { class: "muted", style: { fontSize: "13px" } }, "Format:"),
+      radios("Kadr nisbati", [["16:9", "16:9"], ["9:16", "9:16"], ["1:1", "1:1"]], opts.aspect, (v) => (opts.aspect = v)),
+      h("label", { class: "tool-toggle on", onclick: (e) => { e.preventDefault(); opts.ask = !opts.ask; e.currentTarget.classList.toggle("on", opts.ask); } }, h("span", {}, "Savollar")),
+      h("span", { class: "spacer" }), btn),
+    lim,
+    h("small", { class: "muted" }, "Model bitta klipda ≤5 soniya yaratadi; 10 soniyadan uzun video — ketma-ket kadrlar montaji. Bepul GPU navbati band bo‘lsa kutish uzayadi.")),
     out, h("h2", { class: "sec-title" }, "Mening videolarim"), gal);
+  updLim();
   myVideos(gal);
+  const pending = localStorage.getItem(JOBKEY);
+  if (pending) sb.from("jobs").select("id,status,data").eq("id", pending).maybeSingle().then(({ data }) => {
+    if (data && data.status === "generating") out.replaceChildren(h("div", { class: "notice" }, "Tugallanmagan video ishi bor. ", h("button", { class: "btn sm primary", type: "button", onclick: () => runJob(out, data.id, gal) }, "Davom ettirish"),
+      h("button", { class: "btn sm ghost", type: "button", onclick: async () => { await api("job-cancel", { job_id: data.id }).catch(() => {}); localStorage.removeItem(JOBKEY); out.replaceChildren(); } }, "Bekor qilish")));
+  });
+}
+const PLAN_LABEL = (v) => (v > 30 ? "Ultra" : "Pro");
+
+async function runJob(out, jobId, gal) {
+  const { data: job } = await sb.from("jobs").select("*").eq("id", jobId).single();
+  if (!job) { out.replaceChildren(h("div", { class: "notice bad" }, "Ish topilmadi")); return; }
+  const plan = job.data.plan ?? {};
+  const shots = job.data.shots ?? [];
+  const slot = Number(job.data.seconds_per_shot ?? 5);
+  let cancelled = false, approved = shots.some((x) => x.status === "done");
+  const cards = shots.map((sh, i) => {
+    const ta = h("textarea", { class: "textarea sm", rows: "3", "aria-label": `Kadr ${i + 1} tavsifi` }); ta.value = sh.prompt; ta.oninput = () => (sh.prompt = ta.value);
+    const st = h("span", { class: "badge" }, sh.status === "done" ? "tayyor" : "kutilmoqda");
+    const media = h("div", { class: "shot-media" }, sh.url ? h("video", { src: sh.url, muted: true, loop: true, autoplay: true, playsInline: true }) : h("span", { class: "muted" }, `${slot} s`));
+    const retry = h("button", { class: "btn sm hidden", type: "button" }, icon("refresh"), "Shu kadrni qayta yaratish");
+    const el = h("div", { class: "scene-card" }, h("div", { class: "row" }, h("b", {}, `Sahna ${sh.scene + 1} · kadr ${i + 1}`), h("span", { class: "spacer" }), st), media, ta, retry);
+    return { el, st, media, retry, ta };
+  });
+  const bar = h("i", { style: { width: "0%" } });
+  const stage = h("b", { "aria-live": "polite" });
+  const cancelBtn = h("button", { class: "btn danger", type: "button", onclick: async () => {
+    if (!confirm("Video yaratish to‘xtatilsinmi? Faqat tayyor bo‘lgan kadrlar limitdan yechiladi.")) return;
+    cancelled = true; cancelBtn.disabled = true;
+    const r = await api("job-cancel", { job_id: jobId }).catch((e) => ({ error: e.message }));
+    localStorage.removeItem(JOBKEY);
+    stage.textContent = `Bekor qilindi. Sarflandi: ${r.used_seconds ?? 0} soniya; qolgan rezerv qaytarildi.`;
+  } }, icon("x"), "Bekor qilish");
+  const goBtn = h("button", { class: "btn primary", type: "button" }, icon("bolt"), approved ? "Davom ettirish" : "Storyboardni tasdiqlash va yaratish");
+  out.replaceChildren(h("div", { class: "card col" },
+    h("div", { class: "row" }, h("b", { class: "grow", style: { fontSize: "18px" } }, plan.title ?? "Storyboard"), h("small", { class: "muted" }, `${job.total_units} s · ${shots.length} kadr × ${slot} s · ${job.data.aspect}`)),
+    plan.bible ? h("details", {}, h("summary", { class: "muted" }, "Izchillik qoidalari (personaj, joy, rang)"), h("p", { class: "muted", style: { fontSize: "13px" } }, plan.bible)) : null,
+    h("div", { class: "story-grid" }, cards.map((c) => c.el)),
+    h("div", { class: "bar" }, bar), stage,
+    h("div", { class: "row" }, goBtn, cancelBtn)));
+
+  const genShot = async (i) => {
+    const c = cards[i];
+    c.st.className = "badge acc"; c.st.textContent = "yaratilmoqda…"; c.retry.classList.add("hidden");
+    c.media.replaceChildren(h("div", { class: "spinner" }));
+    let image = null;
+    if (i > 0) { const prev = shots[i - 1]; if (!prev.url) throw new Error("Oldingi kadr tayyor emas"); stage.textContent = `Kadr ${i + 1}: oldingi kadrning oxirgi tasviri olinmoqda…`; image = await lastFrame(prev.url); }
+    stage.textContent = `Kadr ${i + 1}/${shots.length} yaratilmoqda (GPU navbati, ~1 daqiqa)…`;
+    try {
+      const d = await api("video-shot", { job_id: jobId, shot: i, image_url: image, prompt: shots[i].prompt });
+      shots[i] = { ...shots[i], status: "done", url: d.url };
+      c.st.className = "badge ok"; c.st.textContent = "tayyor";
+      c.media.replaceChildren(h("video", { src: d.url, muted: true, loop: true, autoplay: true, playsInline: true }));
+      return true;
+    } catch (e) {
+      c.st.className = "badge bad"; c.st.textContent = "xato";
+      c.media.replaceChildren(h("small", { class: "muted" }, e.message));
+      c.retry.classList.remove("hidden");
+      c.retry.onclick = () => run(i);
+      stage.textContent = `Kadr ${i + 1} yaratilmadi: ${e.message}`;
+      return false;
+    }
+  };
+  const run = async (from = 0) => {
+    goBtn.disabled = true;
+    cards.forEach((c) => (c.ta.disabled = true));
+    for (let i = from; i < shots.length && !cancelled; i++) {
+      if (shots[i].status === "done" && shots[i].url) continue;
+      bar.style.width = Math.round((i / shots.length) * 85) + "%";
+      if (!(await genShot(i))) { goBtn.disabled = false; goBtn.replaceChildren(icon("refresh"), "Qolganini davom ettirish"); goBtn.onclick = () => run(i); return; }
+    }
+    if (cancelled) return;
+    stage.textContent = "Montaj: kadrlar aniq uzunlikda birlashtirilmoqda…";
+    try {
+      const r = await stitch(shots.map((x) => x.url), slot, job.data.aspect, (p) => (bar.style.width = Math.round(85 + p * 13) + "%"));
+      stage.textContent = "Saqlanmoqda…";
+      const path = `${state.user.id}/videos/${Date.now()}.${r.ext}`;
+      const up = await sb.storage.from("media").upload(path, r.blob, { contentType: r.blob.type });
+      if (up.error) throw new Error("Saqlash bosqichida xato: " + up.error.message);
+      const url = sb.storage.from("media").getPublicUrl(path).data.publicUrl;
+      await api("video-finish", { job_id: jobId, url, seconds: job.total_units });
+      localStorage.removeItem(JOBKEY);
+      bar.style.width = "100%";
+      stage.textContent = `Tayyor: ${r.seconds.toFixed(1)} soniya (tanlangan ${job.total_units} s). Bu ${shots.length} ta AI kadrning montaji.`;
+      out.append(h("div", { class: "col", style: { marginTop: "14px" } }, h("video", { src: url, controls: true, autoplay: true, playsInline: true, class: "motion-canvas" }),
+        h("div", { class: "row" }, h("a", { class: "btn primary", href: url, download: `afeks-video.${r.ext}` }, icon("download"), `${r.ext.toUpperCase()} yuklab olish`), h("span", { class: "badge" }, "AI yaratgan"))));
+      cancelBtn.remove();
+      if (gal) myVideos(gal);
+    } catch (e) { stage.textContent = "Montaj bosqichida xato: " + e.message + " — kadrlar saqlangan, qayta urinib ko‘ring."; goBtn.disabled = false; goBtn.onclick = () => run(shots.length); }
+  };
+  goBtn.onclick = () => run(0);
+  if (approved) stage.textContent = "Ish saqlangan — “Davom ettirish” ni bosing.";
 }

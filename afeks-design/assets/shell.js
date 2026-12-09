@@ -55,15 +55,16 @@ function sidebar(active) {
       navItem("/image", "image", "Rasmlar", active === "image"),
       navItem("/video", "video", "Video", active === "video"),
       navItem("/slides", "slides", "Prezentatsiya", active === "slides"),
-      navItem("/assignments", "book", "Assignmentlar", active === "assign")),
+      navItem("/assignments", "book", "Assignmentlar", active === "assign"),
+      h("a", { class: "nav-item" + (active === "study" ? " on" : ""), href: "#/study" }, icon("star"), h("span", { class: "t" }, "Study"), h("span", { class: "soon" }, "tez orada"))),
     chatList,
     h("div", { class: "side-foot" },
       plan === "free" ? h("a", { class: "upgrade", href: "#/settings/billing" }, icon("bolt"), h("span", {}, h("b", {}, "Pro’ga o‘tish"), h("small", {}, "Kuchliroq modellar va ko‘proq limit"))) : null,
       h("button", { class: "me", type: "button", onclick: (e) => profileMenu(e.currentTarget) },
-        h("span", { class: "avatar" }, p.avatar_url ? h("img", { src: p.avatar_url, alt: "" }) : displayName()[0]?.toUpperCase()),
+        h("span", { class: "avatar" }, p.avatar_url ? h("img", { src: p.avatar_url, alt: "" }) : (displayName()[0]?.toUpperCase() || icon("chat"))),
         h("span", { class: "col grow", style: { gap: "0", minWidth: 0 } },
-          h("b", { style: { fontSize: "14px", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" } }, displayName()),
-          h("small", { class: "muted" }, `${PLAN_NAME[plan]} tarif · `, h("span", { "data-credits": "" }, p.credits ?? 0), " kredit")),
+          h("b", { style: { fontSize: "14px", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" } }, displayName() || p.phone || "Profil"),
+          h("small", { class: "muted" }, `${PLAN_NAME[plan]} tarif`)),
         h("span", { class: "plan-badge plan-" + plan }, PLAN_NAME[plan]))));
 }
 
@@ -72,7 +73,7 @@ function profileMenu(anchor) {
   const r = anchor.getBoundingClientRect();
   const item = (href, ic, label) => h("a", { href, onclick: () => m.remove() }, icon(ic), label);
   const m = h("div", { class: "menu", style: { left: r.left + "px", bottom: window.innerHeight - r.top + 6 + "px", minWidth: Math.max(240, r.width) + "px" } },
-    h("div", { class: "menu-head" }, h("b", {}, displayName()), h("small", { class: "muted" }, state.profile?.email?.includes("@phone.afeks.uz") ? state.profile?.phone : state.profile?.email)),
+    h("div", { class: "menu-head" }, h("b", {}, displayName() || state.profile?.phone || "Profil"), h("small", { class: "muted" }, state.profile?.email?.includes("@phone.afeks.uz") ? state.profile?.phone : state.profile?.email)),
     item("#/settings", "settings", "Sozlamalar"),
     item("#/settings/billing", "gift", "Tarif va hisobni to‘ldirish"),
     item("#/settings/usage", "bolt", "Foydalanish limiti"),
@@ -116,10 +117,19 @@ export function shell(active, title, topRight = []) {
   return $("#view");
 }
 
+/** Limit yoki tarif xatosi — aniq qaysi chegara, qancha qoldi va qachon bo'shashi (TZ-04). */
 export function needCredits(e) {
-  if (e?.code === "credits") toast("Kredit yetarli emas. Hisobni to‘ldiring yoki promo-kod kiriting.", "bad");
-  else if (e?.code === "plan") toast(e.message, "bad");
-  else toast(e.message || String(e), "bad");
+  if (["limit_h6", "limit_d7", "plan"].includes(e?.code)) {
+    import("./core.js").then(({ modal }) => {
+      const st = e.state ?? {};
+      const m = modal(e.code === "plan" ? "Tarifingizda mavjud emas" : "Limit yetdi", h("div", { class: "col" },
+        h("p", { style: { margin: 0, lineHeight: 1.55 } }, e.message),
+        st.h6 != null ? h("div", { class: "kpis" },
+          h("div", { class: "kpi" }, h("span", {}, "So‘nggi 6 soat"), h("b", {}, `${st.used_h6}/${st.h6}`), h("small", { class: "muted" }, st.unit ?? "")),
+          h("div", { class: "kpi" }, h("span", {}, "So‘nggi 7 kun"), h("b", {}, `${st.used_d7}/${st.d7}`), h("small", { class: "muted" }, st.unit ?? ""))) : null),
+        [h("a", { class: "btn", href: "#/settings/usage", onclick: () => m.close() }, "Foydalanish"), h("a", { class: "btn primary", href: "#/settings/billing", onclick: () => m.close() }, "Tariflarni ko‘rish")]);
+    });
+  } else if (e?.name !== "AbortError") toast(e?.message || String(e), "bad");
 }
 
 export function upgradeModal(model) {
@@ -127,7 +137,7 @@ export function upgradeModal(model) {
     const need = model.plan === "ultra" ? "Ultra" : "Pro";
     const m = modal(`${model.name} — ${need} tarifda`, h("div", { class: "col" },
       h("p", { style: { margin: 0 } }, `${model.name} — ${model.d.toLowerCase()}. Bu model ${need} tarif ochilganda ishlaydi.`),
-      h("ul", { class: "muted", style: { margin: 0, paddingLeft: "18px" } }, h("li", {}, "Kuchliroq va chuqurroq javoblar"), h("li", {}, "Ko‘proq kunlik limit va kredit"), h("li", {}, "Ustuvor navbat"))),
+      h("ul", { class: "muted", style: { margin: 0, paddingLeft: "18px" } }, h("li", {}, "Kuchliroq va chuqurroq javoblar"), h("li", {}, "Har bir imkoniyat uchun kattaroq 6 soat / 7 kun limiti"), h("li", {}, "Ustuvor navbat"))),
       [h("button", { class: "btn", type: "button", onclick: () => m.close() }, "Keyinroq"), h("a", { class: "btn primary", href: "#/settings/billing", onclick: () => m.close() }, `${need}’ni ochish`)]);
   });
 }
