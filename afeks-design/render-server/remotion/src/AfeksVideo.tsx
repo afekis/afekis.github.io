@@ -1,7 +1,7 @@
 import React from "react";
 import {
-  AbsoluteFill, Audio, Img, Sequence, interpolate, spring, staticFile,
-  useCurrentFrame, useVideoConfig, Easing, continueRender, delayRender,
+  AbsoluteFill, Audio, Img, Sequence, interpolate, spring,
+  useCurrentFrame, useVideoConfig, Easing,
 } from "remotion";
 
 export type Scene = {
@@ -14,13 +14,6 @@ export type Spec = {
   scenes: Scene[];
 };
 
-// Mahalliy shrift (Inter, OFL) — internetga bog'liq emas
-const fontHandle = typeof document !== "undefined" ? delayRender("fonts") : null;
-if (typeof document !== "undefined") {
-  const faces = [["Inter-Regular.otf", 400], ["Inter-Bold.otf", 700], ["Inter-Black.otf", 900]] as const;
-  Promise.all(faces.map(([f, w]) => new FontFace("AfeksInter", `url(${staticFile(f)})`, { weight: String(w) }).load().then((ff) => (document.fonts as any).add(ff))))
-    .finally(() => fontHandle !== null && continueRender(fontHandle));
-}
 const FONT = "AfeksInter, Inter, system-ui, sans-serif";
 
 const hex = (h: string | undefined, d: string) => (/^#[0-9a-f]{6}$/i.test(String(h ?? "").trim()) ? String(h).trim() : d);

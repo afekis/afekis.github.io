@@ -53,7 +53,31 @@ class Req(BaseModel):
     spec: dict
 
 
+STUDY_KEYS = ("type", "title", "text", "items", "formula", "left", "right", "pairs", "answer", "narration", "source", "media", "media_type")
+
+
+def clean_study(spec: dict) -> dict:
+    scenes, total = [], 0.0
+    for s in (spec.get("scenes") or [])[:14]:
+        d = min(max(float(s.get("duration") or 6), 2.0), 30.0)
+        if total + d > MAX_SECONDS:
+            break
+        total += d
+        x = {k: s.get(k) for k in STUDY_KEYS if s.get(k) is not None}
+        if "media" in x and not re.match(r"^https://", str(x["media"])):
+            x.pop("media")
+        x["duration"] = d
+        scenes.append(x)
+    if not scenes:
+        raise HTTPException(400, "sahnalar bo'sh")
+    return {"composition": "Study", "title": str(spec.get("title", ""))[:160], "aspect": spec.get("aspect") if spec.get("aspect") in ("16:9", "9:16", "1:1") else "16:9",
+            "captions": spec.get("captions") is not False, "scenes": scenes, "theme": spec.get("theme") or {},
+            "audio_url": spec.get("audio_url") if re.match(r"^https://", str(spec.get("audio_url") or "")) else None}
+
+
 def clean_spec(spec: dict) -> dict:
+    if spec.get("composition") == "Study":
+        return clean_study(spec)
     scenes = []
     total = 0.0
     for s in (spec.get("scenes") or [])[:24]:
@@ -101,7 +125,7 @@ def run(job):
         if spec.get("audio_url"):
             spec["audio_url"] = spec["audio_url"]  # Remotion URL ni o'zi oladi
         json.dump(spec, open(props, "w", encoding="utf-8"), ensure_ascii=False)
-        cmd = ["npx", "remotion", "render", "src/index.ts", "Afeks", out, f"--props={props}", "--log=info", "--concurrency=" + os.environ.get("REMOTION_CONCURRENCY", "2")]
+        cmd = ["npx", "remotion", "render", "src/index.ts", "Study" if spec.get("composition") == "Study" else "Afeks", out, f"--props={props}", "--log=info", "--concurrency=" + os.environ.get("REMOTION_CONCURRENCY", "2")]
         if CHROME:
             cmd.append(f"--browser-executable={CHROME}")
         cwd = os.path.join(HERE, "remotion")
@@ -165,6 +189,8 @@ def health(x_render_key: str = Header(default="")):
 @app.post("/render")
 def render(r: Req, x_render_key: str = Header(default="")):
     auth(x_render_key)
+    if r.spec.get("composition") == "Study" and r.engine != "remotion":
+        raise HTTPException(400, "Study darsi faqat Remotion bilan render qilinadi")
     if r.engine not in ENGINES:
         raise HTTPException(400, f"{r.engine} dvigateli bu serverda o'rnatilmagan")
     if len(QUEUE) > 20:

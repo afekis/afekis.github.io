@@ -662,50 +662,229 @@ const LEVELS: Record<string, string> = {
   "kattalar": "kattalar uchun amaliy: qisqa, hayotiy misollar bilan",
 };
 
+const STYLES: Record<string, string> = {
+  qattiq: "Qattiqqo'l ustoz: talabchan, qisqa va aniq; xatoni to'g'ridan-to'g'ri aytadi, maqtovni faqat haqiqatan yaxshi javobga beradi, yuqori standart qo'yadi.",
+  dostona: "Do'stona ustoz: iliq va rag'batlantiruvchi; xatoni yumshoq, lekin aniq tuzatadi; o'quvchining harakatini qadrlaydi.",
+  amaliy: "Amaliy ustoz: har bir fikrni hayotiy misol, mashq va real vazifa orqali tushuntiradi; nazariyani minimal, amaliyotni maksimal qiladi.",
+};
+const studyCtx = (d: any) => `Daraja: ${LEVELS[d.level] ?? LEVELS["5-9"]}. Uslub: ${STYLES[d.style] ?? STYLES.dostona} Maqsad: ${d.goal || "mavzuni yaxshi o'zlashtirish"}. Vaqt: ${d.minutes} daqiqa. Til: o'zbek (lotin), ravon adabiy til, kalka iboralarsiz.`;
+const ownLesson = async (id: unknown, uid: string) => (await db.from("study_lessons").select("*").eq("id", String(id ?? "")).eq("user_id", uid).single()).data;
+
+/** 1-bosqich: ishonchli manbalarni topib o'qiydi va faqat ularga tayangan maqola yozadi. */
 async function routeStudy(req: Request, uid: string) {
   const body = await req.json();
   const topic = String(body.topic ?? "").trim().slice(0, 300);
   if (topic.length < 3) return json({ error: "Mavzuni yozing (kamida 3 harf)." }, 400);
-  const level = LEVELS[body.level] ? String(body.level) : "5-9";
+  const d = {
+    v: 2, topic, level: LEVELS[body.level] ? String(body.level) : "5-9",
+    style: STYLES[body.style] ? String(body.style) : "dostona",
+    goal: String(body.goal ?? "").slice(0, 160), minutes: Math.min(Math.max(Number(body.minutes) || 45, 10), 120),
+  } as any;
   const notes = String(body.notes ?? "").slice(0, 6000);
   const res = await reserve(uid, "study", 1, body.idem ? String(body.idem).slice(0, 80) : null);
   if (!res.ok) return limitErr(res);
   try {
     const pr = await profile(uid);
     const strong = modelAllowed("afeks-3.1-pro", pr.plan, pr.role);
-    const wiki = await wikiSearch(topic, "uz", 3).catch(() => [] as Source[]);
-    const ctx = wiki.map((w, i) => `[${i + 1}] ${w.title}\n${String(w.text ?? "").slice(0, 1800)}`).join("\n\n");
+    const school = ["1-4", "5-9", "10-11"].includes(d.level);
+    const qp = await searchQueries(topic, uid, 3);
+    const rr: ResearchResult = await verifiedResearch({ question: topic, queries: qp.web, wiki: qp.wiki, urls: qp.urls, lang: "uz", wanted: 6, school, judge: judgeFor(uid) });
+    const src = rr.sources.slice(0, 6);
+    const words = Math.round(Math.min(1300, Math.max(350, d.minutes * 18)));
     const r = await completeChain(await chain(strong ? "afeks-3.1-pro" : "afeks-2.5"), [
-      { role: "system", content: `Siz tajribali o'qituvchi va metodistsiz. Mavzuni bosqichma-bosqich, vizual tushuntiradigan dars tuzing.
-Daraja: ${LEVELS[level]}. Til: o'zbek (lotin), ravon adabiy til, kalka iboralarsiz.
-Faqat JSON qaytaring:
-{"title":"dars nomi","goal":"bu darsdan keyin o'quvchi nimani biladi (1 gap)","steps":[{"title":"qadam nomi","explain":"80-160 so'zli tushuntirish, **muhim** so'zlar qalin, kerak bo'lsa ro'yxat","example":"hayotiy misol (1-2 gap)","visual":{"type":"flow|cycle|compare|timeline|list|formula","title":"sxema nomi","items":["qisqa band 1","band 2","..."],"left":"compare uchun: 1-ustun nomi","right":"compare uchun: 2-ustun nomi","pairs":[["chap","o'ng"]],"formula":"formula uchun matn, masalan v = s / t"},"check":{"q":"tushunganini tekshiruvchi savol","options":["A","B","C","D"],"answer":0,"why":"nega to'g'ri (1 gap)"}}],"flashcards":[{"front":"atama yoki savol","back":"qisqa javob"}],"quiz":[{"q":"savol","options":["A","B","C","D"],"answer":0,"why":"izoh"}],"summary":["konspekt bandi 1","..."],"used_sources":[1]}
-Qoidalar: 4-6 qadam; har qadamda visual turi mazmunga mos (jarayon → flow, aylanish → cycle, taqqoslash → compare, tarix → timeline); items 3-6 ta, har biri 2-7 so'z.
-8-12 flashcard, 6-8 test savoli; to'g'ri javob o'rnini aralashtiring (har doim 0 bo'lmasin).
-Faqat aniq bilgan faktlarni yozing; ishonchingiz komil bo'lmagan raqam yoki sanani yozmang.
-Quyidagi manbalardan faqat mavzuga TEGISHLI bo'lsa foydalaning va used_sources da raqamini ko'rsating; aloqasiz bo'lsa used_sources bo'sh qolsin.
-${ctx ? "\nManbalar:\n" + ctx : ""}${notes ? "\n\nO'quvchining o'z konspekti/ TZ (shunga tayaning):\n" + notes : ""}` },
+      { role: "system", content: `Siz tajribali o'qituvchi va ilmiy muharrirsiz. ${studyCtx(d)}
+Mavzu bo'yicha tushunarli o'quv maqolasi yozing (~${words} so'z). FAQAT JSON qaytaring:
+{"title":"...","intro":"1-2 gapli kirish","sections":[{"heading":"...","body":"markdown matn"}],"key_terms":[{"term":"...","def":"...","cite":[1]}],"formulas":[{"formula":"...","meaning":"...","cite":[1]}],"examples":["hayotiy misol 1","..."],"unverified":["manbada tasdiqlanmagan, lekin aytilgan fikr"]}
+QAT'IY QOIDALAR:
+- Har bir muhim fakt, raqam, sana yoki ta'rifdan keyin manba raqamini [n] ko'rinishida qo'ying — faqat quyidagi manbalarda AYNAN bor bo'lsa.
+- Manbalarda yo'q, lekin mavzuni tushuntirish uchun zarur bo'lgan fikr bo'lsa, uning oxiriga "(Manbada aniq tasdiqlanmadi)" deb yozing va "unverified" ro'yxatiga ham qo'shing. Raqam yoki sanani taxmin qilmang.
+- 3-5 bo'lim; asosiy tushunchalar, qoida/formulalar (bo'lsa) va kamida 2 ta hayotiy misol bo'lsin.
+- formulas — faqat mavzuda haqiqatan formula/qoida bo'lsa, aks holda bo'sh massiv.
+${src.length ? "\nMANBALAR (o'qilgan va mavzuga mosligi tekshirilgan):\n" + sourcesBlock(src as Source[], 1600) : "\nISHONCHLI MANBA TOPILMADI: hech qanday [n] havola qo'ymang; umumiy bilimga asoslangan har bir muhim faktni \"(Manbada aniq tasdiqlanmadi)\" deb belgilang."}${notes ? "\n\nO'quvchining konspekti/TZ (shunga ham tayaning):\n" + notes : ""}` },
       { role: "user", content: `Mavzu: ${topic}` },
-    ], { json: true, max_tokens: 9000, temperature: 0.5, timeout: 90_000 }, uid, "study");
-    const L = parseJsonLoose(r.content);
-    const fixQ = (x: any) => x && Array.isArray(x.options) && x.options.length >= 2 ? { q: String(x.q ?? ""), options: x.options.slice(0, 5).map(String), answer: Math.min(Math.max(Number(x.answer) || 0, 0), x.options.length - 1), why: String(x.why ?? "") } : null;
-    L.steps = (L.steps ?? []).slice(0, 7).map((st: any) => ({ ...st, check: fixQ(st.check) }));
-    L.quiz = (L.quiz ?? []).map(fixQ).filter(Boolean).slice(0, 10);
-    L.flashcards = (L.flashcards ?? []).filter((c: any) => c?.front && c?.back).slice(0, 14);
-    if (!L.steps.length) throw new Error("dars bo'sh chiqdi");
-    L.sources = (Array.isArray(L.used_sources) ? L.used_sources : []).map((n: number) => wiki[Number(n) - 1]).filter(Boolean).map((w: Source) => ({ title: w.title, url: w.url }));
-    delete L.used_sources;
-    L.level = level;
-    const { data: row, error } = await db.from("study_lessons").insert({ user_id: uid, topic, level, data: L }).select("id").single();
+    ], { json: true, max_tokens: 7000, temperature: 0.4, timeout: 90_000 }, uid, "study");
+    const A = parseJsonLoose(r.content);
+    if (!Array.isArray(A.sections) || !A.sections.length) throw new Error("maqola bo'sh chiqdi");
+    d.article = A;
+    d.sources = src.map((x: any, i: number) => ({ n: i + 1, title: x.title, url: x.url, org: x.org ?? null, date: x.date ?? null }));
+    d.research = { checked: rr.checked, wanted: 6, found: src.length };
+    const { data: row, error } = await db.from("study_lessons").insert({ user_id: uid, topic, level: d.level, data: d, progress: { stage: 1 } }).select("id").single();
     if (error) throw new Error(error.message);
     await settle(res, 1);
     await logGen({ user_id: uid, kind: "study", status: "ok", prompt: topic, model: strong ? "afeks-3.1-pro" : "afeks-2.5" });
-    return json({ id: row.id, lesson: L });
+    return json({ id: row.id, data: d });
   } catch (e) {
     await release(res);
     await logGen({ user_id: uid, kind: "study", status: "error", prompt: topic, error: errText(e) });
-    return json({ error: "Dars tuzilmadi. Bir ozdan keyin qayta urinib ko'ring.", stage: "study" }, 502);
+    return json({ error: "Maqola tayyorlanmadi. Bir ozdan keyin qayta urinib ko'ring.", stage: "study" }, 502);
   }
+}
+
+const SCENE_TYPES = ["intro", "concept", "formula", "flow", "cycle", "compare", "timeline", "example", "quiz", "summary"];
+/** 2-bosqich: maqola asosida video dars ssenariysi + kurator savollari + 4 ta test (javoblar serverda yashirin). */
+async function routeStudyBuild(req: Request, uid: string) {
+  const body = await req.json();
+  const row = await ownLesson(body.id, uid);
+  if (!row) return json({ error: "Dars topilmadi" }, 404);
+  const d = row.data;
+  if (d.video && d.curator && d.test) return json({ data: d });
+  const secs = Math.min(120, Math.max(60, Math.round(d.minutes * 2)));
+  const art = [d.article.title, d.article.intro, ...d.article.sections.map((x: any) => `## ${x.heading}\n${x.body}`), "Formulalar: " + JSON.stringify(d.article.formulas ?? []), "Misollar: " + (d.article.examples ?? []).join(" | ")].join("\n\n").slice(0, 9000);
+  const r = await completeChain(await chain("afeks-3.1-pro"), [
+    { role: "system", content: `Siz o'quv video rejissyori va metodistsiz. ${studyCtx(d)}
+Quyidagi maqola asosida FAQAT JSON qaytaring:
+{"video":{"title":"...","scenes":[{"type":"intro|concept|formula|flow|cycle|compare|timeline|example|quiz|summary","title":"2-7 so'z","text":"1-2 qisqa gap","items":["2-6 so'zli band"],"formula":"faqat formula sahnasida","left":"compare chap ustun","right":"compare o'ng ustun","pairs":[["chap","o'ng"]],"answer":"faqat quiz: qisqa javob","narration":"diktor matni","duration":8,"source":"[n] faqat maqoladagi manba bo'lsa","broll":"English prompt for a short realistic AI video clip illustrating this scene, no text (faqat intro va example sahnalarida)"}]},
+"curator":{"questions":["chuqur savol 1 (nega/qanday — yodlab emas, tushunib javob beriladigan)","chuqur savol 2 (bog'liqlik yoki qo'llash)"],"explain_task":"mavzuni o'z so'zlaringiz bilan qanday tushuntirish kerakligi haqida 1 gapli topshiriq"},
+"test":[{"type":"oddiy","q":"...","options":["A","B","C","D"],"answer":0,"why":"nega to'g'ri, boshqalari nega xato"},{"type":"vaziyatli","q":"real vaziyat tasviri + savol","options":[...],"answer":2,"why":"..."},{"type":"xato_topish","q":"Quyidagi fikr/yechimdagi xatoni toping: ...","options":[...],"answer":1,"why":"..."},{"type":"oddiy|vaziyatli|xato_topish","q":"...","options":[...],"answer":3,"why":"..."}]}
+VIDEO QOIDALARI: umumiy ~${secs} soniya (sahnalar duration yig'indisi), 7-11 sahna; birinchisi intro, oxirgisi summary, o'rtada kamida bitta quiz; murakkab joylarni flow/cycle/compare/formula bilan vizual tushuntiring; jarayon → flow yoki cycle; har sahnaga mos type tanlang.
+Diktor matni sahna vaqtiga sig'sin (~2,2 so'z/soniya), ravon o'zbekcha, qisqartmalar so'z bilan.
+TEST: aynan 4 ta savol; kamida bittadan oddiy, vaziyatli va xato_topish; to'g'ri javob o'rni har xil bo'lsin; faqat maqoladagi bilimga tayaning.` },
+    { role: "user", content: art },
+  ], { json: true, max_tokens: 7000, temperature: 0.5, timeout: 90_000 }, uid, "study");
+  let B: any;
+  try { B = parseJsonLoose(r.content); } catch { return json({ error: "Video ssenariy tuzilmadi, qayta urinib ko'ring.", stage: "study", retry: true }, 502); }
+  const scenes = (B.video?.scenes ?? []).filter((x: any) => SCENE_TYPES.includes(x.type)).slice(0, 12).map((x: any) => ({ ...x, duration: Math.min(Math.max(Number(x.duration) || 8, 4), 20), items: Array.isArray(x.items) ? x.items.slice(0, 6).map(String) : undefined }));
+  const sum = scenes.reduce((a: number, x: any) => a + x.duration, 0) || 1;
+  scenes.forEach((x: any) => (x.duration = Math.round((x.duration / sum) * secs * 10) / 10));
+  const test = (B.test ?? []).filter((q: any) => q?.q && Array.isArray(q.options) && q.options.length >= 3).slice(0, 4)
+    .map((q: any) => ({ type: ["oddiy", "vaziyatli", "xato_topish"].includes(q.type) ? q.type : "oddiy", q: String(q.q), options: q.options.slice(0, 5).map(String), answer: Math.min(Math.max(Number(q.answer) || 0, 0), q.options.length - 1), why: String(q.why ?? "") }));
+  if (scenes.length < 3 || test.length < 4 || !(B.curator?.questions?.length >= 2)) return json({ error: "Dars to'liq tuzilmadi, qayta urinib ko'ring.", stage: "study", retry: true }, 502);
+  d.video = { title: B.video.title ?? d.article.title, scenes, seconds: secs };
+  d.curator = { questions: B.curator.questions.slice(0, 2).map(String), explain_task: String(B.curator.explain_task ?? "Mavzuni o'z so'zlaringiz bilan 4-6 gapda tushuntiring.") };
+  d.test = test.map(({ type, q, options }: any) => ({ type, q, options }));
+  await db.from("study_secrets").upsert({ lesson_id: row.id, data: { test } });
+  await db.from("study_lessons").update({ data: d, progress: { ...(row.progress ?? {}), stage: Math.max(2, row.progress?.stage ?? 1) }, updated_at: new Date().toISOString() }).eq("id", row.id);
+  return json({ data: d });
+}
+
+/** Video sahnaga AI video lavha (Wan va b.) — 5 s video limitidan. */
+async function routeStudyBroll(req: Request, uid: string) {
+  const body = await req.json();
+  const row = await ownLesson(body.id, uid);
+  if (!row) return json({ error: "Dars topilmadi" }, 404);
+  const i = Number(body.scene) || 0;
+  const sc = row.data.video?.scenes?.[i];
+  if (!sc) return json({ error: "Sahna topilmadi" }, 400);
+  if (sc.media && sc.media_type === "video") return json({ media: sc.media, media_type: "video" });
+  const resuming = !!sc.remote_id;
+  let res: Reservation = { ok: true } as Reservation;
+  if (!resuming) { res = await reserve(uid, "video", 5, body.idem ? String(body.idem).slice(0, 80) : null); if (!res.ok) return limitErr(res); }
+  const prompt = String(sc.broll || `${row.data.topic}, ${sc.title}, educational, realistic, cinematic`).slice(0, 600);
+  try {
+    let image = sc.broll_image ?? null;
+    if (!image && !resuming) { try { image = (await makeImage(uid, prompt, "16:9", "video_asset")).url; } catch { image = null; } }
+    const clip = await generateClip(uid, { prompt, image_url: image, duration: 5, aspect: "16:9", remote_id: sc.remote_id ?? null });
+    const d = (await ownLesson(row.id, uid))!.data;
+    Object.assign(d.video.scenes[i], { media: clip.url, media_type: "video", remote_id: null, broll_image: image });
+    await db.from("study_lessons").update({ data: d }).eq("id", row.id);
+    if (!resuming) await settle(res, 5);
+    return json({ media: clip.url, media_type: "video" });
+  } catch (e) {
+    const d = (await ownLesson(row.id, uid))!.data;
+    if ((e as any).pending) {
+      Object.assign(d.video.scenes[i], { remote_id: (e as any).pending });
+      await db.from("study_lessons").update({ data: d }).eq("id", row.id);
+      if (!resuming) await settle(res, 5);
+      return json({ pending: true }, 202);
+    }
+    if (!resuming) await release(res);
+    // video bo'lmasa — hech bo'lmasa rasm qo'yamiz
+    try {
+      const img = await makeImage(uid, prompt, "16:9", "video_asset");
+      Object.assign(d.video.scenes[i], { media: img.url, media_type: "image", remote_id: null });
+      await db.from("study_lessons").update({ data: d }).eq("id", row.id);
+      return json({ media: img.url, media_type: "image", note: "AI video hozir band — o'rniga rasm qo'yildi." });
+    } catch {
+      Object.assign(d.video.scenes[i], { remote_id: null });
+      await db.from("study_lessons").update({ data: d }).eq("id", row.id);
+      return json({ error: "AI lavha hozir yaratilmadi (GPU band yoki kvota tugagan). Video darsning o'zi ishlayveradi.", stage: "render" }, 502);
+    }
+  }
+}
+
+/** 3-bosqich: kurator — o'quvchi javoblarini baholab, xatolarni tuzatadi. */
+async function routeStudyCurator(req: Request, uid: string) {
+  const body = await req.json();
+  const row = await ownLesson(body.id, uid);
+  if (!row?.data?.curator) return json({ error: "Dars topilmadi" }, 404);
+  const P = row.progress ?? {};
+  if ((P.curator_tries ?? 0) >= 6) return json({ error: "Bu dars uchun kurator tekshiruvi chegarasi tugadi." }, 429);
+  const ans = (Array.isArray(body.answers) ? body.answers : []).slice(0, 2).map((x: unknown) => String(x ?? "").slice(0, 3000));
+  const own = String(body.explain ?? "").slice(0, 4000);
+  if (ans.filter((x: string) => x.trim().length >= 5).length < 2 || own.trim().length < 20) return json({ error: "Ikkala savolga javob yozing va mavzuni o'z so'zlaringiz bilan tushuntiring (kamida 1-2 gap)." }, 400);
+  const d = row.data;
+  const art = d.article.sections.map((x: any) => `## ${x.heading}\n${x.body}`).join("\n\n").slice(0, 7000);
+  const r = await completeChain(await chain("afeks-3.1-pro"), [
+    { role: "system", content: `Siz AI kurator-ustozsiz. ${studyCtx(d)}
+O'quvchi javoblarini maqola asosida baholang. FAQAT JSON:
+{"items":[{"score":0-100,"verdict":"to'g'ri|qisman|noto'g'ri","mistakes":["aniq xato"],"correct":"to'g'ri va to'liq javob (2-4 gap)"},{...}],"explain":{"score":0-100,"mistakes":["..."],"missing":["tushuntirishda yetishmagan muhim fikr"]},"reexplain":"xatolar bo'yicha qayta izoh — markdown, 80-200 so'z, o'quvchining aynan xatosiga qaratilgan","topics":{"kuchli":["..."],"zaif":["..."]}}
+Qattiq va adolatli baholang: yodlangan, lekin tushunilmagan javobga yuqori ball bermang; bo'sh yoki mavzudan tashqari javob — 0. Maqolada yo'q faktni to'g'ri deb hisoblamang.` },
+    { role: "user", content: `MAQOLA:\n${art}\n\n1-SAVOL: ${d.curator.questions[0]}\nJAVOB: ${ans[0]}\n\n2-SAVOL: ${d.curator.questions[1]}\nJAVOB: ${ans[1]}\n\nTOPSHIRIQ: ${d.curator.explain_task}\nO'QUVCHI TUSHUNTIRISHI: ${own}` },
+  ], { json: true, max_tokens: 3500, temperature: 0.3, timeout: 60_000 }, uid, "study");
+  let C: any;
+  try { C = parseJsonLoose(r.content); } catch { return json({ error: "Kurator javobni baholay olmadi, qayta yuboring.", retry: true }, 502); }
+  const sc = (x: any) => Math.min(100, Math.max(0, Math.round(Number(x?.score) || 0)));
+  const result = { items: (C.items ?? []).slice(0, 2).map((x: any) => ({ ...x, score: sc(x) })), explain: { ...(C.explain ?? {}), score: sc(C.explain) }, reexplain: String(C.reexplain ?? ""), topics: C.topics ?? {}, answers: ans, own };
+  const avg = Math.round(((result.items[0]?.score ?? 0) + (result.items[1]?.score ?? 0) + result.explain.score) / 3);
+  const np = { ...P, stage: Math.max(4, P.stage ?? 1), curator: { ...result, avg }, curator_tries: (P.curator_tries ?? 0) + 1 };
+  await db.from("study_lessons").update({ progress: np, updated_at: new Date().toISOString() }).eq("id", row.id);
+  return json({ curator: np.curator });
+}
+
+/** 4-bosqich: test — javoblar faqat o'quvchi yuborgandan keyin ochiladi. */
+async function routeStudyGrade(req: Request, uid: string) {
+  const body = await req.json();
+  const row = await ownLesson(body.id, uid);
+  if (!row) return json({ error: "Dars topilmadi" }, 404);
+  const { data: sec } = await db.from("study_secrets").select("data").eq("lesson_id", row.id).single();
+  const test = sec?.data?.test ?? [];
+  const picks = (Array.isArray(body.answers) ? body.answers : []).map((x: unknown) => (x === null || x === undefined ? -1 : Number(x)));
+  if (picks.length !== test.length || picks.some((x: number) => !(x >= 0))) return json({ error: "Hamma savolga javob bering." }, 400);
+  const items = test.map((q: any, i: number) => ({ type: q.type, correct: picks[i] === q.answer, picked: picks[i], answer: q.answer, why: q.why }));
+  const pct = Math.round((items.filter((x: any) => x.correct).length / Math.max(1, items.length)) * 100);
+  const P = row.progress ?? {};
+  const attempts = [...(P.test?.attempts ?? []), pct].slice(-10);
+  const np = { ...P, stage: Math.max(5, P.stage ?? 1), test: { items, pct, attempts } };
+  await db.from("study_lessons").update({ progress: np, updated_at: new Date().toISOString() }).eq("id", row.id);
+  return json({ test: np.test });
+}
+
+function asciiBars(rows: [string, number][], goal: number) {
+  const W = 20;
+  const pad = Math.max(...rows.map(([l]) => l.length));
+  const lines = rows.map(([l, v]) => `${l.padEnd(pad)} │${"█".repeat(Math.round((v / 100) * W)).padEnd(W, "░")}│ ${String(v).padStart(3)}%`);
+  const gpos = Math.round((goal / 100) * W);
+  lines.push(`${"".padEnd(pad)}  ${" ".repeat(gpos)}▲ maqsad ${goal}%`);
+  return lines.join("\n");
+}
+
+/** 5-bosqich: o'zlashtirish foizi, kuchli/zaif tomonlar, grafik va keyingi qadam. */
+async function routeStudyReport(req: Request, uid: string) {
+  const body = await req.json();
+  const row = await ownLesson(body.id, uid);
+  if (!row) return json({ error: "Dars topilmadi" }, 404);
+  const P = row.progress ?? {};
+  if (!P.curator || !P.test) return json({ error: "Avval kurator suhbati va testni yakunlang." }, 400);
+  const d = row.data;
+  const cur = P.curator;
+  const byType: Record<string, number[]> = {};
+  for (const it of P.test.items) (byType[it.type] ??= []).push(it.correct ? 100 : 0);
+  const typeName: Record<string, string> = { oddiy: "Test: oddiy", vaziyatli: "Test: vaziyatli", xato_topish: "Test: xato topish" };
+  const rows: [string, number][] = [
+    ["Kurator 1-savol", cur.items?.[0]?.score ?? 0], ["Kurator 2-savol", cur.items?.[1]?.score ?? 0], ["O'z so'zim bilan", cur.explain?.score ?? 0],
+    ...Object.entries(byType).map(([k, v]) => [typeName[k] ?? k, Math.round(v.reduce((a, b) => a + b, 0) / v.length)] as [string, number]),
+  ];
+  const mastery = Math.round(cur.avg * 0.4 + P.test.pct * 0.6);
+  const goalNum = Number(String(d.goal ?? "").match(/(\d{2,3})\s*%/)?.[1] ?? 85);
+  const r = await completeChain(await chain("fast"), [
+    { role: "system", content: `Siz AI kuratorsiz. ${studyCtx(d)} O'quvchi natijalari asosida FAQAT JSON qaytaring: {"strengths":["aniq kuchli tomon"],"weaknesses":["aniq zaif tomon — qaysi tushuncha"],"next_steps":["aniq, bajariladigan qadam (nima, qancha vaqt)"],"verdict":"1-2 gapli umumiy xulosa ustoz uslubida"}. 2-4 tadan band. Umumiy gaplar emas — aynan shu mavzu va shu xatolar haqida yozing.` },
+    { role: "user", content: JSON.stringify({ mavzu: d.topic, maqsad: d.goal, maqsad_foiz: goalNum, ozlashtirish: mastery, ballar: Object.fromEntries(rows), kurator_xatolari: [...(cur.items ?? []).flatMap((x: any) => x.mistakes ?? []), ...(cur.explain?.mistakes ?? []), ...(cur.explain?.missing ?? [])].slice(0, 10), test: P.test.items.map((x: any) => ({ tur: x.type, togri: x.correct })), kurator_mavzular: cur.topics }) },
+  ], { json: true, max_tokens: 1500, temperature: 0.3, timeout: 45_000 }, uid, "study");
+  let R: any = {};
+  try { R = parseJsonLoose(r.content); } catch { R = {}; }
+  const report = { mastery, goal: goalNum, reached: mastery >= goalNum, rows, ascii: asciiBars([...rows, ["UMUMIY", mastery]], goalNum), strengths: R.strengths ?? [], weaknesses: R.weaknesses ?? [], next_steps: R.next_steps ?? [], verdict: R.verdict ?? "", at: new Date().toISOString() };
+  await db.from("study_lessons").update({ progress: { ...P, stage: 6, report, done: true }, updated_at: new Date().toISOString() }).eq("id", row.id);
+  return json({ report });
 }
 
 /** "Tushunmadim" — bitta qadamni soddaroq qayta tushuntirish (limitdan yechilmaydi, dars egasi uchun 30 marta). */
@@ -715,12 +894,13 @@ async function routeStudyExplain(req: Request, uid: string) {
   if (!row) return json({ error: "Dars topilmadi" }, 404);
   const used = Number(row.progress?.explains ?? 0);
   if (used >= 30) return json({ error: "Bu dars uchun qayta tushuntirish chegarasi tugadi." }, 429);
-  const st = row.data.steps?.[Number(body.step) || 0];
-  if (!st) return json({ error: "Qadam topilmadi" }, 400);
+  const sec = row.data.article?.sections?.[Number(body.section ?? body.step) || 0];
+  const st = sec ? { title: sec.heading, explain: sec.body } : row.data.steps?.[Number(body.step) || 0];
+  if (!st) return json({ error: "Bo'lim topilmadi" }, 400);
   const q = String(body.question ?? "").slice(0, 500);
   const r = await completeChain(await chain("fast"), [
-    { role: "system", content: `Siz sabrli o'qituvchisiz. Daraja: ${LEVELS[row.level] ?? LEVELS["5-9"]}. O'zbek (lotin) tilida, boshqacha yo'l bilan, soddaroq tushuntiring: o'xshatish (analogiya) va bitta yangi misol keltiring. 60-120 so'z. Kirish so'zlarisiz.` },
-    { role: "user", content: `Mavzu: ${row.topic}\nQadam: ${st.title}\nAvvalgi tushuntirish: ${String(st.explain ?? "").slice(0, 1500)}${q ? "\nO'quvchi savoli: " + q : ""}` },
+    { role: "system", content: `Siz sabrli o'qituvchisiz. ${row.data.v === 2 ? studyCtx(row.data) : "Daraja: " + (LEVELS[row.level] ?? LEVELS["5-9"]) + "."} O'zbek (lotin) tilida, boshqacha yo'l bilan, soddaroq tushuntiring: o'xshatish (analogiya) va bitta yangi misol keltiring. 60-120 so'z. Kirish so'zlarisiz.` },
+    { role: "user", content: `Mavzu: ${row.topic}\nBo'lim: ${st.title}\nAvvalgi tushuntirish: ${String(st.explain ?? "").slice(0, 1500)}${q ? "\nO'quvchi savoli: " + q : ""}` },
   ], { max_tokens: 900, temperature: 0.6, timeout: 40_000 }, uid, "study");
   await db.from("study_lessons").update({ progress: { ...(row.progress ?? {}), explains: used + 1 } }).eq("id", row.id);
   return json({ text: r.content });
@@ -1129,6 +1309,8 @@ Deno.serve(async (req) => {
         return json(out);
       }
       if (route === "study-test") return await routeStudy(req, adm!.id);
+      if (route === "study-build-test") return await routeStudyBuild(req, adm!.id);
+      if (route === "study-grade-test") return await routeStudyGrade(req, adm!.id);
       if (route === "image-test") {
         const b = await req.json();
         const out: unknown[] = [];
@@ -1164,6 +1346,11 @@ Deno.serve(async (req) => {
       case "video-plan": return await routeVideoPlan(req, user.id);
       case "study": return await routeStudy(req, user.id);
       case "study-explain": return await routeStudyExplain(req, user.id);
+      case "study-build": return await routeStudyBuild(req, user.id);
+      case "study-broll": return await routeStudyBroll(req, user.id);
+      case "study-curator": return await routeStudyCurator(req, user.id);
+      case "study-grade": return await routeStudyGrade(req, user.id);
+      case "study-report": return await routeStudyReport(req, user.id);
       case "render-health": return await routeRenderHealth();
       case "render-start": return await routeRenderStart(req, user.id);
       case "render-status": return await routeRenderStatus(req, user.id);

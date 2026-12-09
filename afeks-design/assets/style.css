@@ -787,3 +787,53 @@ h2:hover>.sec-redo,.sec-redo:focus-visible{opacity:1}
 .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
 @media print{.sidebar,.topbar,.study-tabs,.no-print,.btn{display:none!important}.study-lesson{max-width:none}}
 @media (max-width:640px){.study-card-main{padding:16px}.vz-node{font-size:11px}}
+
+/* ===== Study v2 (5 bosqich) ===== */
+.study-field{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+.study-field>b{font-size:14px;min-width:110px}
+.study-field .input{flex:1;min-width:220px}
+.stage-bar{list-style:none;display:flex;gap:6px;padding:0;margin:14px 0 18px;flex-wrap:wrap}
+.stage{display:flex;align-items:center;gap:8px;border:1px solid var(--line2);background:var(--bg);border-radius:999px;padding:6px 14px 6px 6px;font:inherit;font-weight:600;font-size:14px;color:var(--ink2);cursor:pointer}
+.stage:disabled{opacity:.5;cursor:not-allowed}
+.stage-n{width:26px;height:26px;border-radius:999px;display:grid;place-items:center;background:var(--bg2);font-size:13px;font-weight:800}
+.stage.done .stage-n{background:var(--accent-soft);color:var(--accent-ink)}
+.stage.on{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent-soft)}
+.stage.on .stage-n{background:var(--accent);color:#fff}
+.stage-title{margin:0 0 12px;font-size:20px}
+.study-article{border:1px solid var(--line);border-radius:20px;padding:26px;background:var(--bg);line-height:1.65}
+.study-article h2{margin-top:0}
+.study-article h3{display:flex;align-items:center;gap:6px;margin:22px 0 6px}
+.study-article .lead{font-size:17px;color:var(--ink2)}
+.cite{font-size:.78em;vertical-align:super;font-weight:700;color:var(--accent-ink);text-decoration:none;margin-left:1px}
+.cite:hover{text-decoration:underline}
+.unverified{display:inline-block;font-size:.78em;font-weight:600;color:#B45309;background:#F59E0B1F;border-radius:6px;padding:0 6px;margin-left:4px}
+.unverified-box{background:#F59E0B1A;border:1px solid #F59E0B55;border-radius:12px;padding:12px}
+.terms{display:grid;grid-template-columns:minmax(120px,max-content) 1fr;gap:6px 16px}
+.terms dt{font-weight:700}.terms dd{margin:0}
+.sources ol{padding-left:20px}
+.study-player{border-radius:16px;overflow:hidden;background:#0B1210;min-height:200px}
+.player-loading{aspect-ratio:16/9;display:grid;place-items:center;color:#cfd8d3}
+.study-script summary{cursor:pointer;font-weight:600}
+.study-script li{margin:8px 0}
+.cur-res{border:1px solid var(--line);border-radius:14px;padding:14px;background:var(--bg2);display:flex;flex-direction:column;gap:6px}
+.score{font-weight:800;border-radius:999px;padding:2px 10px;font-size:13px}
+.score.ok{background:#16A34A22;color:#15803D}.score.mid{background:#F59E0B22;color:#B45309}.score.bad{background:#DC262622;color:#B91C1C}
+.mist{margin:0;padding-left:18px;color:#B91C1C}
+.qz-opt.pick{border-color:var(--accent);background:var(--accent-soft)}
+.res-head{display:flex;align-items:center;gap:18px;border:1px solid var(--line);border-radius:18px;padding:18px;background:var(--bg2)}
+.res-head.ok{border-color:#16A34A}
+.res-big{font-size:44px;font-weight:900;letter-spacing:-.03em;color:var(--accent-ink)}
+.res-bars{display:grid;gap:8px}
+.res-row{display:grid;grid-template-columns:150px 1fr 48px;align-items:center;gap:10px;font-size:14px}
+.res-row.total{font-weight:800}
+.res-track{position:relative;height:14px;border-radius:999px;background:var(--bg3, var(--bg2));overflow:visible}
+.res-track i{display:block;height:100%;border-radius:999px;transition:width .6s ease}
+.res-track i.ok{background:#16A34A}.res-track i.mid{background:#F59E0B}.res-track i.bad{background:#DC2626}
+.res-goal{position:absolute;top:-4px;width:2px;height:22px;background:var(--ink)}
+.res-v{text-align:right;font-variant-numeric:tabular-nums}
+.ascii{font-family:ui-monospace,Menlo,monospace;font-size:13px;line-height:1.45;background:var(--bg2);border-radius:12px;padding:14px;overflow-x:auto}
+.res-cols{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.res-col{border:1px solid var(--line);border-radius:14px;padding:12px 16px}
+.res-col h3{margin:4px 0}
+@media (max-width:640px){.res-cols{grid-template-columns:1fr}.res-row{grid-template-columns:96px 1fr 42px}.study-article{padding:16px}.res-big{font-size:34px}}
+@media print{.stage-bar,.study-player,.sec-redo{display:none!important}}

@@ -1,6 +1,8 @@
 import React from "react";
 import { Composition } from "remotion";
+import "./fonts";
 import { AfeksVideo, type Spec } from "./AfeksVideo";
+import { StudyLesson, studyDuration, type StudyProps } from "./StudyLesson";
 
 const SIZES: Record<string, [number, number]> = { "16:9": [1280, 720], "9:16": [720, 1280], "1:1": [1080, 1080] };
 
@@ -17,7 +19,32 @@ const demo: Spec = {
   ],
 };
 
+const studyDemo: StudyProps = {
+  title: "Suvning tabiatda aylanishi",
+  scenes: [
+    { type: "intro", title: "Suvning tabiatda aylanishi", text: "Suv qanday qilib dengizdan bulutga, bulutdan yana yerga qaytadi?", narration: "Bugun suvning tabiatda qanday aylanishini bilib olamiz.", duration: 5 },
+    { type: "cycle", title: "To‘rt bosqich", items: ["Bug‘lanish", "Kondensatsiya", "Yog‘in", "Oqim"], narration: "Quyosh suvni isitadi, suv bug‘lanadi, bulut hosil bo‘ladi va yomg‘ir yog‘adi.", duration: 7 },
+    { type: "quiz", title: "Bulut nimadan hosil bo‘ladi?", answer: "Sovigan suv bug‘ining mayda tomchilaridan", duration: 6 },
+    { type: "summary", title: "Esda tuting", items: ["Quyosh — harakatlantiruvchi kuch", "Suv yo‘qolmaydi, holatini o‘zgartiradi"], duration: 5 },
+  ],
+};
+
 export const Root: React.FC = () => (
+  <>
+  <Composition
+    id="Study"
+    component={StudyLesson}
+    defaultProps={studyDemo}
+    durationInFrames={300}
+    fps={30}
+    width={1280}
+    height={720}
+    calculateMetadata={({ props }) => {
+      const fps = 30;
+      const [width, height] = SIZES[props.aspect ?? "16:9"] ?? SIZES["16:9"];
+      return { fps, width, height, durationInFrames: studyDuration(props, fps) };
+    }}
+  />
   <Composition
     id="Afeks"
     component={AfeksVideo}
@@ -33,4 +60,5 @@ export const Root: React.FC = () => (
       return { fps, width, height, durationInFrames: Math.max(1, Math.round(total * fps)) };
     }}
   />
+  </>
 );

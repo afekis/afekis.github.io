@@ -1,9 +1,15 @@
-// Study — mavzuni bosqichma-bosqich, vizual sxemalar, tekshiruv savollari, flashcard va test bilan o'rgatadi.
+// AFEKS Study — shaxsiy mustaqil o'quv tizimi (5 bosqich): manbali maqola → Remotion video dars → AI kurator → test → natijalar tahlili.
 import { h, icon, state, sb, toast, api, md, go, ago, myUsage, usageOf } from "./core.js";
 import { shell, needCredits } from "./shell.js";
+import { narrationTrack } from "./motion.js";
 
 const LEVELS = [["1-4", "1–4 sinf"], ["5-9", "5–9 sinf"], ["10-11", "10–11 sinf"], ["talaba", "Talaba"], ["kattalar", "Kattalar"]];
+const STYLES = [["qattiq", "Qattiqqo‘l"], ["dostona", "Do‘stona"], ["amaliy", "Amaliy"]];
+const TIMES = [["15", "15 daq"], ["30", "30 daq"], ["45", "45 daq"], ["60", "60 daq"]];
+const STAGES = ["Maqola", "Video dars", "Kurator", "Test", "Natija"];
+const TYPE_NAME = { oddiy: "Oddiy", vaziyatli: "Vaziyatli", xato_topish: "Xatoni toping" };
 const LIMIT_CODES = ["limit_h6", "limit_d7", "plan"];
+const PLAYER_URL = "./vendor/afeks-study-player.js";
 
 async function limitText() {
   try {
@@ -22,50 +28,66 @@ function seg(items, value, onChange, label) {
   return box;
 }
 
+const fail = (e, box) => { if (LIMIT_CODES.includes(e.code)) needCredits(e); else if (box) box.replaceChildren(h("div", { class: "retry-box" }, h("span", {}, e.message))); else toast(e.message, "bad"); };
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+// [n] havolalarni bosiladigan manbaga aylantiradi; "Manbada aniq tasdiqlanmadi" ni belgilaydi
+function citeHtml(text, sources) {
+  let html = md(String(text ?? ""));
+  html = html.replace(/\[(\d{1,2})\]/g, (m, n) => { const s = sources?.find((x) => x.n === Number(n)); return s && /^https?:\/\//.test(s.url) ? `<a class="cite" href="${esc(s.url)}" target="_blank" rel="noopener" title="${esc(s.title)}">[${n}]</a>` : m; });
+  return html.replace(/\(?Manbada aniq tasdiqlanmadi\)?/g, '<span class="unverified" title="Bu fikr topilgan manbalarda tasdiqlanmadi">⚠ Manbada aniq tasdiqlanmadi</span>');
+}
+
 // ---------------------------------------------------------------- Boshlash sahifasi
 export async function studyView(id) {
   if (id) return lessonView(id);
   const view = shell("study", "Study");
-  const f = { topic: "", level: state.settings.studyLevel ?? "5-9", notes: "" };
+  const f = { topic: "", level: state.settings.studyLevel ?? "5-9", style: "dostona", goal: "85%+ o‘zlashtirish", minutes: "45", notes: "" };
   const lim = h("small", { class: "muted" });
   limitText().then((t) => (lim.textContent = t));
-  const topic = h("input", { class: "input lg", placeholder: "Masalan: Suvning tabiatda aylanishi, Pifagor teoremasi, Amir Temur davri…", maxlength: "300", oninput: (e) => (f.topic = e.target.value),
-    onkeydown: (e) => { if (e.key === "Enter") start.click(); } });
-  const notes = h("textarea", { class: "textarea", rows: "4", placeholder: "Ixtiyoriy: o‘qituvchi bergan reja, konspekt yoki savollar — dars shularga tayanadi.", oninput: (e) => (f.notes = e.target.value) });
+  const topic = h("input", { class: "input lg", placeholder: "Mavzu yoki fan: masalan, Pifagor teoremasi, Fotosintez, Amir Temur davri…", maxlength: "300", "aria-label": "Mavzu", oninput: (e) => (f.topic = e.target.value), onkeydown: (e) => { if (e.key === "Enter") start.click(); } });
+  const goal = h("input", { class: "input", value: f.goal, maxlength: "160", "aria-label": "Maqsad", oninput: (e) => (f.goal = e.target.value), placeholder: "Masalan: 85%+ o‘zlashtirish yoki imtihonga tayyorlanish" });
+  const notes = h("textarea", { class: "textarea", rows: "4", placeholder: "Ixtiyoriy: o‘qituvchi bergan reja, konspekt yoki savollar.", oninput: (e) => (f.notes = e.target.value) });
   const stat = h("div", { class: "muted", "aria-live": "polite" });
   const start = h("button", { class: "btn primary lg", type: "button", onclick: async () => {
     if (f.topic.trim().length < 3) { topic.focus(); return toast("Mavzuni yozing."); }
     start.disabled = true;
-    const steps = ["Mavzu bo‘yicha manbalar ko‘rilmoqda…", "Dars rejasi tuzilmoqda…", "Sxemalar va savollar tayyorlanmoqda…", "Flashcard va test yozilmoqda…"];
-    let k = 0; stat.textContent = steps[0];
-    const tick = setInterval(() => (stat.textContent = steps[Math.min(++k, steps.length - 1)]), 6000);
+    const msgs = ["Mavzu bo‘yicha ishonchli manbalar qidirilmoqda…", "Topilgan sahifalar o‘qilmoqda va tekshirilmoqda…", "Faqat tasdiqlangan manbalarga tayangan maqola yozilmoqda…", "Havolalar qo‘yilmoqda…"];
+    let k = 0; stat.textContent = msgs[0];
+    const tick = setInterval(() => (stat.textContent = msgs[Math.min(++k, msgs.length - 1)]), 12000);
     try {
-      const r = await api("study", { topic: f.topic.trim(), level: f.level, notes: f.notes, idem: crypto.randomUUID() });
+      const r = await api("study", { topic: f.topic.trim(), level: f.level, style: f.style, goal: f.goal, minutes: Number(f.minutes), notes: f.notes, idem: crypto.randomUUID() });
       go(`/study/${r.id}`);
-    } catch (e) {
-      if (LIMIT_CODES.includes(e.code)) needCredits(e); else stat.textContent = e.message;
-    } finally { clearInterval(tick); start.disabled = false; }
-  } }, icon("bolt"), "Darsni boshlash");
+    } catch (e) { fail(e, stat); }
+    finally { clearInterval(tick); start.disabled = false; }
+  } }, icon("bolt"), "O‘qishni boshlash");
 
+  const row = (label, el) => h("div", { class: "study-field" }, h("b", {}, label), el);
   const list = h("div", { class: "study-list" });
   view.append(h("div", { class: "wrap" },
     h("div", { class: "study-hero" },
-      h("h1", {}, "Nimani o‘rganamiz?"),
-      h("p", { class: "muted" }, "Mavzuni yozing — AFEKS uni qadamma-qadam, sxemalar bilan tushuntiradi, har qadamdan keyin savol beradi, oxirida flashcard va test tuzadi."),
+      h("span", { class: "badge acc", style: { alignSelf: "flex-start" } }, "Full Self-Study AI"),
+      h("h1", {}, "Shaxsiy o‘quv tizimingiz"),
+      h("p", { class: "muted" }, "5 bosqich: manbali maqola → video dars → AI kurator bilan suhbat → test → natijalar grafigi va tavsiya. Har bosqich oldingisi tugagach ochiladi."),
       topic,
-      h("div", { class: "row", style: { flexWrap: "wrap", gap: "10px" } }, h("b", { style: { fontSize: "14px" } }, "Daraja:"), seg(LEVELS, f.level, (v) => (f.level = v), "Daraja")),
+      row("Ustoz uslubi", seg(STYLES, f.style, (v) => (f.style = v), "Ustoz uslubi")),
+      row("Daraja", seg(LEVELS, f.level, (v) => (f.level = v), "Daraja")),
+      row("Vaqtim", seg(TIMES, f.minutes, (v) => (f.minutes = v), "Vaqt")),
+      row("Maqsadim", goal),
       h("details", { class: "study-notes" }, h("summary", {}, "O‘z konspektim yoki TZ qo‘shish"), notes),
       h("div", { class: "row", style: { flexWrap: "wrap" } }, start, lim),
       stat),
     h("h2", { class: "sec-title" }, "Darslarim"), list));
   topic.focus();
 
-  const { data } = await sb.from("study_lessons").select("id,topic,level,created_at,progress").order("created_at", { ascending: false }).limit(40);
+  const { data } = await sb.from("study_lessons").select("id,topic,level,created_at,progress,style:data->>style").order("created_at", { ascending: false }).limit(40);
   if (!data?.length) list.append(h("p", { class: "muted" }, "Hali dars yo‘q. Birinchi mavzuni yozing."));
   for (const l of data ?? []) {
     const p = l.progress ?? {};
+    const st = Math.min(5, p.stage ?? 1);
     list.append(h("div", { class: "study-item" },
-      h("a", { href: `#/study/${l.id}`, class: "grow" }, h("b", {}, l.topic), h("small", { class: "muted" }, `${LEVELS.find(([v]) => v === l.level)?.[1] ?? ""} · ${ago(l.created_at)}${p.quizBest != null ? ` · test: ${p.quizBest}%` : ""}${p.done ? " · tugatilgan" : ""}`)),
+      h("a", { href: `#/study/${l.id}`, class: "grow" }, h("b", {}, l.topic),
+        h("small", { class: "muted" }, [STYLES.find(([v]) => v === l.style)?.[1], ago(l.created_at), p.report ? `natija: ${p.report.mastery}%` : `${st}/5 bosqich`].filter(Boolean).join(" · "))),
       h("button", { class: "icon-btn sm", type: "button", "aria-label": "Darsni o‘chirish", title: "O‘chirish", onclick: async (e) => {
         if (!confirm(`“${l.topic}” darsi o‘chirilsinmi?`)) return;
         await sb.from("study_lessons").delete().eq("id", l.id);
@@ -74,156 +96,220 @@ export async function studyView(id) {
   }
 }
 
-// ---------------------------------------------------------------- Vizual sxemalar
-function visual(v) {
-  if (!v || !v.type) return null;
-  const items = (v.items ?? []).slice(0, 7).map(String);
-  const t = v.title ? h("div", { class: "vz-title" }, v.title) : null;
-  if (v.type === "formula" && v.formula) return h("figure", { class: "vz vz-formula" }, t, h("div", { class: "vz-f" }, v.formula), items.length ? h("ul", {}, items.map((x) => h("li", {}, x))) : null);
-  if (v.type === "compare") {
-    const pairs = (v.pairs ?? []).slice(0, 6);
-    return h("figure", { class: "vz vz-compare" }, t, h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, v.left ?? "A"), h("th", {}, v.right ?? "B"))),
-      h("tbody", {}, (pairs.length ? pairs : items.map((x) => [x, ""])).map(([a, b]) => h("tr", {}, h("td", {}, String(a ?? "")), h("td", {}, String(b ?? "")))))));
-  }
-  if (v.type === "cycle") {
-    const n = items.length, R = 120, C = 160;
-    const pts = items.map((_, i) => [C + R * Math.cos((i / n) * 2 * Math.PI - Math.PI / 2), C + R * Math.sin((i / n) * 2 * Math.PI - Math.PI / 2)]);
-    const ns = "http://www.w3.org/2000/svg";
-    const svg = document.createElementNS(ns, "svg");
-    svg.setAttribute("viewBox", "0 0 320 320"); svg.setAttribute("class", "vz-cycle-svg"); svg.setAttribute("aria-hidden", "true");
-    const circ = document.createElementNS(ns, "circle");
-    Object.entries({ cx: C, cy: C, r: R, fill: "none", stroke: "currentColor", "stroke-width": 2, "stroke-dasharray": "6 8", opacity: 0.35 }).forEach(([k, val]) => circ.setAttribute(k, val));
-    svg.append(circ);
-    return h("figure", { class: "vz vz-cycle" }, t, h("div", { class: "vz-cycle-box" }, svg,
-      ...items.map((x, i) => h("div", { class: "vz-node", style: { left: (pts[i][0] / 320) * 100 + "%", top: (pts[i][1] / 320) * 100 + "%", animationDelay: i * 0.15 + "s" } }, h("span", {}, String(i + 1)), x))),
-      h("figcaption", { class: "sr-only" }, items.join(" → ") + " → qaytadan"));
-  }
-  if (v.type === "timeline") return h("figure", { class: "vz vz-timeline" }, t, h("ol", {}, items.map((x, i) => h("li", { style: { animationDelay: i * 0.12 + "s" } }, x))));
-  if (v.type === "list") return h("figure", { class: "vz vz-list" }, t, h("ul", {}, items.map((x, i) => h("li", { style: { animationDelay: i * 0.1 + "s" } }, x))));
-  return h("figure", { class: "vz vz-flow" }, t, h("div", { class: "vz-flow-row" }, items.flatMap((x, i) => [i ? h("span", { class: "vz-arrow", "aria-hidden": "true" }, "→") : null, h("div", { class: "vz-box", style: { animationDelay: i * 0.12 + "s" } }, x)])));
-}
-
-function question(q, onAnswer, prev) {
-  const box = h("div", { class: "qz" });
-  const why = h("div", { class: "qz-why", "aria-live": "polite" });
-  let done = prev != null;
-  const opts = q.options.map((o, i) => h("button", { type: "button", class: "qz-opt", onclick: () => {
-    if (done) return;
-    done = true;
-    mark(i);
-    onAnswer?.(i, i === q.answer);
-  } }, h("span", { class: "qz-l" }, "ABCDE"[i]), o));
-  const mark = (pick) => {
-    opts.forEach((b, i) => { b.disabled = true; b.classList.toggle("ok", i === q.answer); b.classList.toggle("bad", i === pick && pick !== q.answer); });
-    why.replaceChildren(h("b", {}, pick === q.answer ? "To‘g‘ri. " : "Noto‘g‘ri. "), q.why ?? "");
-  };
-  box.append(h("p", { class: "qz-q" }, q.q), h("div", { class: "qz-opts" }, opts), why);
-  if (prev != null) mark(prev);
-  return box;
-}
-
-// ---------------------------------------------------------------- Dars ko'rinishi
+// ---------------------------------------------------------------- Dars
 async function lessonView(id) {
   const view = shell("study", "Study");
-  const { data: row, error } = await sb.from("study_lessons").select("*").eq("id", id).single();
-  if (error || !row) { view.append(h("div", { class: "wrap" }, h("p", {}, "Dars topilmadi."), h("a", { class: "btn", href: "#/study" }, "Orqaga"))); return; }
-  const L = row.data;
-  const P = row.progress ?? {};
-  P.answers ??= {};
-  let step = Math.min(P.step ?? 0, L.steps.length - 1);
-  let tab = "lesson";
-  const save = () => sb.from("study_lessons").update({ progress: P, updated_at: new Date().toISOString() }).eq("id", id).then(() => {});
-
+  const load = async () => (await sb.from("study_lessons").select("*").eq("id", id).single()).data;
+  let row = await load();
+  if (!row) { view.append(h("div", { class: "wrap" }, h("p", {}, "Dars topilmadi."), h("a", { class: "btn", href: "#/study" }, "Orqaga"))); return; }
+  if (row.data?.v !== 2) { view.append(h("div", { class: "wrap" }, h("p", {}, "Bu dars eski formatda. Shu mavzuni yangi 5 bosqichli tizimda qayta boshlang."), h("a", { class: "btn primary", href: "#/study" }, "Yangi dars"))); return; }
+  const D = () => row.data, P = () => row.progress ?? {};
+  let cur = Math.min(5, Math.max(1, P().stage ?? 1));
+  let player = null;
   const body = h("div", { class: "study-body" });
-  const tabs = h("div", { class: "seg study-tabs", role: "tablist" });
-  const drawTabs = () => tabs.replaceChildren(...[["lesson", "Dars"], ["cards", `Flashcard (${L.flashcards?.length ?? 0})`], ["quiz", `Test (${L.quiz?.length ?? 0})`], ["notes", "Konspekt"]]
-    .map(([v, l]) => h("button", { type: "button", role: "tab", "aria-selected": String(tab === v), class: tab === v ? "on" : "", onclick: () => { tab = v; drawTabs(); draw(); } }, l)));
-
-  const drawLesson = () => {
-    const st = L.steps[step];
-    const bar = h("div", { class: "study-steps" }, L.steps.map((s, i) => h("button", { type: "button", class: "st-dot" + (i === step ? " on" : "") + (P.answers[i] != null ? " done" : ""), "aria-label": `${i + 1}-qadam: ${s.title}`,
-      onclick: () => { step = i; P.step = i; save(); draw(); } }, String(i + 1))));
-    const more = h("div", { class: "study-more" });
-    const ask = h("input", { class: "input sm", placeholder: "Aniq nimani tushunmadingiz? (ixtiyoriy)" });
-    const again = h("button", { class: "btn", type: "button", onclick: async () => {
-      again.disabled = true; more.replaceChildren(h("p", { class: "muted" }, "Boshqacha tushuntirilmoqda…"));
-      try { const r = await api("study-explain", { lesson_id: id, step, question: ask.value }); more.replaceChildren(h("div", { class: "md study-alt" }, h("b", {}, "Soddaroq qilib: "), h("div", { html: md(r.text) }))); }
-      catch (e) { more.replaceChildren(h("p", { class: "muted" }, e.message)); }
-      finally { again.disabled = false; }
-    } }, icon("refresh"), "Tushunmadim");
-    const next = h("button", { class: "btn primary", type: "button", disabled: st.check && P.answers[step] == null, onclick: () => {
-      if (step < L.steps.length - 1) { step++; P.step = step; save(); draw(); window.scrollTo({ top: 0, behavior: "smooth" }); }
-      else { P.done = true; save(); tab = "cards"; drawTabs(); draw(); toast("Dars tugadi. Endi flashcard va test bilan mustahkamlang."); }
-    } }, step < L.steps.length - 1 ? "Keyingi qadam" : "Darsni tugatish");
-    return h("div", { class: "col" }, bar,
-      h("article", { class: "study-card-main" },
-        h("small", { class: "muted" }, `${step + 1} / ${L.steps.length}-qadam`),
-        h("h2", {}, st.title),
-        h("div", { class: "md", html: md(st.explain ?? "") }),
-        visual(st.visual),
-        st.example ? h("div", { class: "study-ex" }, h("b", {}, "Misol: "), st.example) : null,
-        h("div", { class: "row", style: { flexWrap: "wrap" } }, again, ask), more,
-        st.check ? h("div", { class: "study-check" }, h("b", {}, "O‘zingizni tekshiring"), question(st.check, (i, ok) => { P.answers[step] = i; P.correct = (P.correct ?? 0) + (ok ? 1 : 0); save(); next.disabled = false; }, P.answers[step])) : null,
-        h("div", { class: "row" }, step > 0 ? h("button", { class: "btn ghost", type: "button", onclick: () => { step--; P.step = step; save(); draw(); } }, "Oldingi") : null, h("span", { class: "spacer" }), next)));
+  const steps = h("ol", { class: "stage-bar" });
+  const unlocked = (i) => i <= Math.min(5, P().stage ?? 1);
+  const drawSteps = () => steps.replaceChildren(...STAGES.map((t, k) => {
+    const i = k + 1, ok = unlocked(i), done = (P().stage ?? 1) > i || (i === 5 && !!P().report);
+    return h("li", {}, h("button", { type: "button", class: "stage" + (i === cur ? " on" : "") + (done ? " done" : ""), disabled: !ok, "aria-current": i === cur ? "step" : null,
+      onclick: () => { cur = i; drawSteps(); draw(); } }, h("span", { class: "stage-n" }, done ? "✓" : String(i)), h("span", {}, t), ok ? null : h("span", { class: "lock-mini" }, " 🔒")));
+  }));
+  const advance = async (to) => {
+    if ((P().stage ?? 1) < to) { row.progress = { ...P(), stage: to }; await sb.from("study_lessons").update({ progress: row.progress }).eq("id", id); }
+    cur = to; drawSteps(); draw(); window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
-  const drawCards = () => {
-    const cards = L.flashcards ?? [];
-    if (!cards.length) return h("p", { class: "muted" }, "Bu darsda flashcard yo‘q.");
-    let i = 0, flipped = false;
-    P.known ??= [];
-    const card = h("button", { type: "button", class: "fc", "aria-live": "polite" });
-    const cnt = h("small", { class: "muted" });
-    const show = () => {
-      const c = cards[i];
-      card.classList.toggle("flip", flipped);
-      card.replaceChildren(h("span", { class: "fc-side" }, flipped ? "Javob" : "Savol"), h("b", {}, flipped ? c.back : c.front), h("small", { class: "muted" }, flipped ? "" : "Javobni ko‘rish uchun bosing yoki Space"));
-      cnt.textContent = `${i + 1} / ${cards.length} · bilaman: ${P.known.length}`;
+  // 1 — Manba va maqola
+  const stage1 = () => {
+    const A = D().article, S = D().sources ?? [];
+    const res = D().research ?? {};
+    const more = h("div", {});
+    const cites = (arr) => (arr?.length ? " " + arr.map((n) => `[${n}]`).join("") : " (Manbada aniq tasdiqlanmadi)");
+    return h("div", { class: "col" },
+      h("article", { class: "study-article" },
+        h("h2", {}, A.title || D().topic), A.intro ? h("div", { class: "lead", html: citeHtml(A.intro, S) }) : null,
+        ...A.sections.map((sec, i) => h("section", {}, h("h3", {}, sec.heading,
+          h("button", { class: "icon-btn sm sec-redo", type: "button", title: "Tushunmadim — soddaroq", "aria-label": `${sec.heading} bo‘limini soddaroq tushuntirish`, onclick: async (e) => {
+            const b = e.currentTarget; b.disabled = true;
+            const box = h("div", { class: "study-alt" }, "Boshqacha tushuntirilmoqda…"); b.closest("section").append(box);
+            try { const r = await api("study-explain", { lesson_id: id, section: i }); box.replaceChildren(h("b", {}, "Soddaroq qilib: "), h("div", { html: md(r.text) })); }
+            catch (err) { box.textContent = err.message; } finally { b.disabled = false; }
+          } }, icon("refresh"))), h("div", { class: "md", html: citeHtml(sec.body, S) }))),
+        A.formulas?.length ? h("section", {}, h("h3", {}, "Qoida va formulalar"), ...A.formulas.map((x) => h("div", { class: "vz vz-formula" }, h("div", { class: "vz-f" }, x.formula), h("div", { html: citeHtml(String(x.meaning ?? "") + cites(x.cite), S) })))) : null,
+        A.key_terms?.length ? h("section", {}, h("h3", {}, "Asosiy tushunchalar"), h("dl", { class: "terms" }, ...A.key_terms.flatMap((t) => [h("dt", {}, t.term), h("dd", { html: citeHtml(String(t.def ?? "") + cites(t.cite), S) })]))) : null,
+        A.examples?.length ? h("section", {}, h("h3", {}, "Hayotiy misollar"), h("ul", {}, A.examples.map((x) => h("li", { html: citeHtml(x, S) })))) : null,
+        h("section", { class: "sources" }, h("h3", {}, `Manbalar (${S.length})`),
+          S.length ? h("ol", {}, S.map((s) => h("li", {}, h("a", { href: s.url, target: "_blank", rel: "noopener" }, s.title), s.org || s.date ? h("small", { class: "muted" }, ` — ${[s.org, s.date].filter(Boolean).join(", ")}`) : null)))
+            : h("p", { class: "unverified-box" }, "Bu mavzu bo‘yicha ishonchli manba topilmadi. Maqoladagi muhim fikrlar “Manbada aniq tasdiqlanmadi” deb belgilangan — darslik bilan tekshiring."),
+          h("small", { class: "muted" }, `${res.checked ?? 0} ta sahifa o‘qildi, ${S.length} tasi mavzuga mos va ishonchli deb topildi.`))),
+      more,
+      h("div", { class: "row" }, h("span", { class: "spacer" }), h("button", { class: "btn primary", type: "button", onclick: async (e) => {
+        const b = e.currentTarget;
+        if (D().video) return advance(2);
+        b.disabled = true; more.replaceChildren(h("p", { class: "muted" }, "Video dars ssenariysi, kurator savollari va test tayyorlanmoqda… (30–60 soniya)"));
+        try { const r = await api("study-build", { id }); row.data = r.data; more.replaceChildren(); advance(2); }
+        catch (err) { fail(err, more); } finally { b.disabled = false; }
+      } }, D().video ? "Video darsga o‘tish" : "O‘qidim — video darsni tayyorlash")));
+  };
+
+  // 2 — Video dars (Remotion Player)
+  const stage2 = () => {
+    const V = D().video;
+    const holder = h("div", { class: "study-player" }, h("div", { class: "player-loading" }, "Video dars yuklanmoqda…"));
+    const vstat = h("small", { class: "muted", "aria-live": "polite" });
+    let audioUrl = null;
+    const props = () => ({ title: V.title, aspect: "16:9", captions: true, audio_url: audioUrl, scenes: V.scenes });
+    import(PLAYER_URL).then(({ mountStudyPlayer }) => {
+      holder.replaceChildren();
+      player?.unmount?.();
+      player = mountStudyPlayer(holder, props());
+    }).catch(() => holder.replaceChildren(h("p", { class: "muted" }, "Video pleyer yuklanmadi. Sahifani yangilang.")));
+    const voiceBtn = h("button", { class: "btn", type: "button", onclick: async () => {
+      voiceBtn.disabled = true;
+      try {
+        const nt = await narrationTrack({ scenes: V.scenes, voice: state.settings.voice, onProgress: (p, l) => (vstat.textContent = l) });
+        if (!nt.blob) throw new Error("Diktor ovozi tayyorlanmadi — subtitrlar bilan ko‘rishingiz mumkin.");
+        audioUrl = URL.createObjectURL(nt.blob);
+        player?.update(props());
+        vstat.textContent = nt.missed ? `${nt.missed} ta sahnada ovoz chiqmadi.` : "Diktor ovozi qo‘shildi — videoni boshidan qo‘ying.";
+      } catch (e) { vstat.textContent = e.message; } finally { voiceBtn.disabled = false; }
+    } }, icon("speaker"), "Diktor ovozi");
+    const targets = V.scenes.map((s, i) => [s, i]).filter(([s]) => s.type === "intro" || s.type === "example").slice(0, 3);
+    const brollBtn = h("button", { class: "btn", type: "button", title: "Wan va boshqa AI video modellari bilan sahnaga jonli lavha qo‘shadi (har biri 5 s video limitidan)", onclick: async () => {
+      brollBtn.disabled = true;
+      for (const [s, i] of targets) {
+        if (s.media_type === "video") continue;
+        vstat.textContent = `AI video lavha: “${s.title}” (Wan, ~1 daqiqa)…`;
+        try {
+          let r = await api("study-broll", { id, scene: i, idem: crypto.randomUUID() });
+          for (let k = 0; r.pending && k < 90; k++) { await new Promise((ok) => setTimeout(ok, 8000)); vstat.textContent = `GPU serverda tayyorlanmoqda… (${k + 1})`; r = await api("study-broll", { id, scene: i }); }
+          if (r.media) { s.media = r.media; s.media_type = r.media_type; player?.update(props()); if (r.note) toast(r.note); }
+        } catch (e) { if (LIMIT_CODES.includes(e.code)) { needCredits(e); break; } vstat.textContent = e.message; }
+      }
+      if (!vstat.textContent.includes("yaratilmadi")) vstat.textContent = "AI lavhalar qo‘shildi.";
+      brollBtn.disabled = false;
+    } }, icon("video"), `AI video lavha (${targets.length})`);
+    const mp4Btn = h("button", { class: "btn ghost", type: "button", onclick: async () => {
+      mp4Btn.disabled = true; vstat.textContent = "Server render boshlanmoqda…";
+      try {
+        const st = await api("render-start", { engine: "remotion", spec: { composition: "Study", title: V.title, aspect: "16:9", fps: 30, captions: true, scenes: V.scenes } });
+        for (;;) {
+          await new Promise((ok) => setTimeout(ok, 4000));
+          const r = await api("render-status", { job_id: st.job_id });
+          if (r.status === "done") { vstat.replaceChildren(h("a", { href: r.url, target: "_blank", rel: "noopener", download: "afeks-dars.mp4" }, "MP4 tayyor — yuklab olish")); break; }
+          if (r.status === "error") throw new Error(r.error);
+          vstat.textContent = `Remotion render: ${Math.round((r.progress ?? 0) * 100)}%`;
+        }
+      } catch (e) { vstat.textContent = e.code === "no_server" ? "MP4 eksport uchun render serveri hozir ulanmagan. Video darsni shu yerda ko‘rishingiz mumkin." : e.message; }
+      finally { mp4Btn.disabled = false; }
+    } }, icon("download"), "MP4");
+    return h("div", { class: "col" },
+      holder,
+      h("div", { class: "row", style: { flexWrap: "wrap" } }, voiceBtn, targets.length ? brollBtn : null, mp4Btn, vstat),
+      h("details", { class: "study-script" }, h("summary", {}, `Ssenariy va vizual g‘oyalar (${V.scenes.length} sahna, ${Math.round(V.scenes.reduce((a, s) => a + s.duration, 0))} s)`),
+        h("ol", {}, V.scenes.map((s) => h("li", {}, h("b", {}, `${s.title} `), h("small", { class: "muted" }, `· ${s.type} · ${s.duration} s`), s.narration ? h("div", {}, `Diktor: ${s.narration}`) : null, s.items?.length ? h("div", { class: "muted" }, `Ekranda: ${s.items.join(" → ")}`) : null, s.formula ? h("div", { class: "muted" }, `Formula: ${s.formula}`) : null)))),
+      h("div", { class: "row" }, h("button", { class: "btn ghost", type: "button", onclick: () => { cur = 1; drawSteps(); draw(); } }, "Maqolaga qaytish"), h("span", { class: "spacer" }),
+        h("button", { class: "btn primary", type: "button", onclick: () => advance(3) }, "Ko‘rdim — kurator bilan suhbat")));
+  };
+
+  // 3 — AI kurator
+  const stage3 = () => {
+    const C = D().curator, prev = P().curator;
+    const ta = (v, ph, rows = 4) => { const t = h("textarea", { class: "textarea", rows: String(rows), placeholder: ph }); t.value = v ?? ""; return t; };
+    const a1 = ta(prev?.answers?.[0], "Javobingiz…"), a2 = ta(prev?.answers?.[1], "Javobingiz…"), ex = ta(prev?.own, "Mavzuni o‘z so‘zlaringiz bilan tushuntiring…", 6);
+    const out = h("div", { class: "col", "aria-live": "polite" });
+    const sc = (v) => h("span", { class: "score " + (v >= 80 ? "ok" : v >= 50 ? "mid" : "bad") }, `${v}/100`);
+    const show = (c) => out.replaceChildren(
+      ...c.items.map((it, i) => h("div", { class: "cur-res" }, h("div", { class: "row" }, h("b", {}, `${i + 1}-savol`), h("span", { class: "spacer" }), sc(it.score)),
+        it.mistakes?.length ? h("ul", { class: "mist" }, it.mistakes.map((m) => h("li", {}, m))) : null, h("div", {}, h("b", {}, "To‘g‘ri javob: "), it.correct ?? ""))),
+      h("div", { class: "cur-res" }, h("div", { class: "row" }, h("b", {}, "O‘z so‘zingiz bilan tushuntirish"), h("span", { class: "spacer" }), sc(c.explain.score)),
+        c.explain.mistakes?.length ? h("ul", { class: "mist" }, c.explain.mistakes.map((m) => h("li", {}, m))) : null,
+        c.explain.missing?.length ? h("div", { class: "muted" }, h("b", {}, "Yetishmadi: "), c.explain.missing.join("; ")) : null),
+      c.reexplain ? h("div", { class: "study-alt" }, h("b", {}, "Kurator qayta izohi"), h("div", { class: "md", html: md(c.reexplain) })) : null,
+      h("div", { class: "row" }, h("span", { class: "spacer" }), h("button", { class: "btn primary", type: "button", onclick: () => advance(4) }, "Testga o‘tish")));
+    if (prev) show(prev);
+    const send = h("button", { class: "btn primary", type: "button", onclick: async () => {
+      send.disabled = true; out.replaceChildren(h("p", { class: "muted" }, "Kurator javoblaringizni tekshirmoqda…"));
+      try { const r = await api("study-curator", { id, answers: [a1.value, a2.value], explain: ex.value }); row.progress = { ...P(), curator: r.curator, stage: Math.max(4, P().stage ?? 1) }; drawSteps(); show(r.curator); }
+      catch (e) { fail(e, out); } finally { send.disabled = false; }
+    } }, prev ? "Qayta tekshirtirish" : "Kuratorga yuborish");
+    return h("div", { class: "col" },
+      h("p", { class: "muted" }, "Passiv o‘qish yo‘q: avval o‘zingiz javob bering. Kurator xatolaringizni ko‘rsatib, qayta tushuntiradi."),
+      h("label", { class: "field" }, h("b", {}, `1. ${C.questions[0]}`), a1),
+      h("label", { class: "field" }, h("b", {}, `2. ${C.questions[1]}`), a2),
+      h("label", { class: "field" }, h("b", {}, `3. ${C.explain_task}`), ex),
+      h("div", { class: "row" }, send), out);
+  };
+
+  // 4 — Test (javoblar serverda yashirin)
+  const stage4 = () => {
+    const T = D().test, prev = P().test;
+    const picks = T.map((_, i) => prev?.items?.[i]?.picked ?? null);
+    let graded = prev ?? null;
+    const box = h("div", { class: "col" });
+    const draw4 = () => box.replaceChildren(
+      ...T.map((q, i) => {
+        const g = graded?.items?.[i];
+        return h("div", { class: "study-check" }, h("small", { class: "muted" }, `${i + 1}-savol · ${TYPE_NAME[q.type] ?? q.type}`), h("p", { class: "qz-q" }, q.q),
+          h("div", { class: "qz-opts", role: "radiogroup", "aria-label": `${i + 1}-savol variantlari` }, q.options.map((o, k) => h("button", { type: "button", role: "radio", "aria-checked": String(picks[i] === k), disabled: !!graded,
+            class: "qz-opt" + (picks[i] === k ? " pick" : "") + (g ? (k === g.answer ? " ok" : k === g.picked ? " bad" : "") : ""),
+            onclick: () => { picks[i] = k; draw4(); } }, h("span", { class: "qz-l" }, "ABCDE"[k]), o))),
+          g ? h("div", { class: "qz-why" }, h("b", {}, g.correct ? "To‘g‘ri. " : "Noto‘g‘ri. "), g.why) : null);
+      }),
+      graded ? h("div", { class: "quiz-score" }, h("b", {}, `Test natijasi: ${graded.pct}%`), graded.attempts?.length > 1 ? h("span", { class: "muted" }, ` · urinishlar: ${graded.attempts.join("% → ")}%`) : null) : null,
+      h("div", { class: "row" },
+        graded ? h("button", { class: "btn ghost", type: "button", onclick: () => { graded = null; picks.fill(null); draw4(); } }, "Qayta yechish") : null,
+        h("span", { class: "spacer" }),
+        graded ? h("button", { class: "btn primary", type: "button", onclick: () => advance(5) }, "Natijalar va tahlil")
+          : h("button", { class: "btn primary", type: "button", onclick: async (e) => {
+            if (picks.some((x) => x === null)) return toast("Hamma savolga javob bering.");
+            const b = e.currentTarget; b.disabled = true;
+            try { const r = await api("study-grade", { id, answers: picks }); graded = r.test; row.progress = { ...P(), test: r.test, stage: Math.max(5, P().stage ?? 1), report: null }; drawSteps(); draw4(); }
+            catch (err) { fail(err); b.disabled = false; }
+          } }, "Javoblarni yuborish")));
+    draw4();
+    return h("div", { class: "col" }, h("p", { class: "muted" }, "To‘g‘ri javoblar va izohlar siz javob yuborganingizdan keyingina ochiladi."), box);
+  };
+
+  // 5 — Natijalar grafigi va tahlil
+  const stage5 = () => {
+    const out = h("div", { class: "col" });
+    const render = (R) => {
+      const all = [...R.rows, ["UMUMIY", R.mastery]];
+      const bars = h("div", { class: "res-bars", role: "img", "aria-label": all.map(([l, v]) => `${l} ${v}%`).join(", ") + `; maqsad ${R.goal}%` },
+        ...all.map(([l, v]) => h("div", { class: "res-row" + (l === "UMUMIY" ? " total" : "") }, h("span", { class: "res-l" }, l),
+          h("span", { class: "res-track" }, h("i", { style: { width: v + "%" }, class: v >= R.goal ? "ok" : v >= 50 ? "mid" : "bad" }), h("b", { class: "res-goal", style: { left: R.goal + "%" }, title: `Maqsad ${R.goal}%` })), h("span", { class: "res-v" }, v + "%"))));
+      out.replaceChildren(
+        h("div", { class: "res-head" + (R.reached ? " ok" : "") }, h("div", { class: "res-big" }, `${R.mastery}%`), h("div", {}, h("b", {}, R.reached ? `Maqsadga (${R.goal}%) erishildi` : `Maqsad: ${R.goal}% — yana ${R.goal - R.mastery}% kerak`), h("p", { class: "muted", style: { margin: "4px 0 0" } }, R.verdict))),
+        h("small", { class: "muted" }, "O‘zlashtirish = kurator suhbati × 40% + test × 60%"),
+        bars,
+        h("details", { open: true }, h("summary", {}, "Matnli (ASCII) grafik"), h("pre", { class: "ascii" }, R.ascii)),
+        h("div", { class: "res-cols" },
+          h("div", { class: "res-col" }, h("h3", {}, "Kuchli tomonlar"), h("ul", {}, (R.strengths ?? []).map((x) => h("li", {}, x)))),
+          h("div", { class: "res-col" }, h("h3", {}, "Zaif tomonlar"), h("ul", {}, (R.weaknesses ?? []).map((x) => h("li", {}, x))))),
+        h("div", { class: "study-alt" }, h("h3", { style: { marginTop: 0 } }, "Keyingi qadam"), h("ol", {}, (R.next_steps ?? []).map((x) => h("li", {}, x)))),
+        h("div", { class: "row no-print", style: { flexWrap: "wrap" } }, h("button", { class: "btn", type: "button", onclick: () => { cur = 4; drawSteps(); draw(); } }, "Testni qayta yechish"),
+          h("button", { class: "btn", type: "button", onclick: () => { cur = 3; drawSteps(); draw(); } }, "Kurator bilan qayta"),
+          h("span", { class: "spacer" }), h("button", { class: "btn ghost", type: "button", onclick: () => window.print() }, icon("download"), "Chop etish / PDF")));
     };
-    card.onclick = () => { flipped = !flipped; show(); };
-    const mv = (d) => { i = (i + d + cards.length) % cards.length; flipped = false; show(); };
-    const wrap = h("div", { class: "col fc-wrap", tabindex: "0", onkeydown: (e) => { if (e.key === " ") { e.preventDefault(); card.click(); } if (e.key === "ArrowRight") mv(1); if (e.key === "ArrowLeft") mv(-1); } },
-      card,
-      h("div", { class: "row", style: { justifyContent: "center", flexWrap: "wrap" } },
-        h("button", { class: "btn ghost", type: "button", onclick: () => mv(-1) }, "←"),
-        h("button", { class: "btn", type: "button", onclick: () => mv(1) }, "Takrorlayman"),
-        h("button", { class: "btn primary", type: "button", onclick: () => { if (!P.known.includes(i)) P.known.push(i); save(); mv(1); } }, "Bilaman"),
-        h("button", { class: "btn ghost", type: "button", onclick: () => mv(1) }, "→")),
-      cnt);
-    show();
-    return wrap;
+    if (P().report) render(P().report);
+    else {
+      out.append(h("p", { class: "muted" }, "Natijalar tahlil qilinmoqda…"));
+      api("study-report", { id }).then((r) => { row.progress = { ...P(), report: r.report, done: true }; render(r.report); drawSteps(); }).catch((e) => fail(e, out));
+    }
+    return out;
   };
 
-  const drawQuiz = () => {
-    const qs = L.quiz ?? [];
-    if (!qs.length) return h("p", { class: "muted" }, "Bu darsda test yo‘q.");
-    const picks = {};
-    const score = h("div", { class: "quiz-score", "aria-live": "polite" });
-    const upd = () => {
-      const n = Object.keys(picks).length;
-      if (n < qs.length) { score.textContent = `${n} / ${qs.length} ta savolga javob berildi`; return; }
-      const ok = qs.filter((q, i) => picks[i] === q.answer).length;
-      const pct = Math.round((ok / qs.length) * 100);
-      P.quizBest = Math.max(P.quizBest ?? 0, pct); save();
-      score.replaceChildren(h("b", {}, `Natija: ${ok} / ${qs.length} (${pct}%)`), h("span", { class: "muted" }, pct >= 80 ? " — a’lo, mavzuni yaxshi tushungansiz." : pct >= 50 ? " — yomon emas; xato savollar izohini o‘qing va qadamlarga qayting." : " — darsni yana bir bor ko‘rib chiqing, keyin testni qaytadan ishlang."),
-        h("button", { class: "btn", type: "button", style: { marginLeft: "10px" }, onclick: () => draw() }, "Qaytadan ishlash"));
-    };
-    upd();
-    return h("div", { class: "col" }, ...qs.map((q, i) => h("div", { class: "study-check" }, h("small", { class: "muted" }, `${i + 1}-savol`), question(q, (p) => { picks[i] = p; upd(); }))), score);
+  const draw = () => {
+    if (cur !== 2) { player?.unmount?.(); player = null; }
+    body.replaceChildren(h("h2", { class: "stage-title" }, `${cur}. ${["Manba va maqola", "Video dars", "AI kurator bilan suhbat", "Test yechish", "Natijalar grafigi va tahlil"][cur - 1]}`),
+      cur === 1 ? stage1() : cur === 2 ? stage2() : cur === 3 ? stage3() : cur === 4 ? stage4() : stage5());
   };
-
-  const drawNotes = () => h("div", { class: "col study-notes-out" },
-    L.goal ? h("p", {}, h("b", {}, "Maqsad: "), L.goal) : null,
-    h("h3", {}, "Qisqa konspekt"), h("ul", {}, (L.summary ?? []).map((x) => h("li", {}, String(x)))),
-    h("h3", {}, "Qadamlar"), h("ol", {}, L.steps.map((s) => h("li", {}, h("b", {}, s.title), s.example ? h("div", { class: "muted" }, s.example) : null))),
-    L.sources?.length ? h("div", {}, h("h3", {}, "Manbalar"), h("ol", {}, L.sources.map((s) => h("li", {}, h("a", { href: s.url, target: "_blank", rel: "noopener" }, s.title))))) : h("p", { class: "muted" }, "Bu dars umumiy bilimlar asosida tuzilgan — tashqi manba ishlatilmadi. Muhim faktlarni darslikdan tekshiring."),
-    h("div", { class: "row no-print" }, h("button", { class: "btn", type: "button", onclick: () => window.print() }, icon("download"), "Chop etish / PDF")));
-
-  const draw = () => body.replaceChildren(tab === "lesson" ? drawLesson() : tab === "cards" ? drawCards() : tab === "quiz" ? drawQuiz() : drawNotes());
+  const D0 = D();
   view.append(h("div", { class: "wrap study-lesson" },
-    h("div", { class: "row", style: { flexWrap: "wrap" } }, h("a", { class: "btn ghost sm", href: "#/study" }, "← Darslar"), h("span", { class: "spacer" }), h("small", { class: "muted" }, LEVELS.find(([v]) => v === row.level)?.[1] ?? "")),
-    h("h1", { class: "study-h1" }, L.title || row.topic),
-    L.goal ? h("p", { class: "muted" }, L.goal) : null,
-    tabs, body));
-  drawTabs(); draw();
+    h("div", { class: "row", style: { flexWrap: "wrap" } }, h("a", { class: "btn ghost sm", href: "#/study" }, "← Darslar"), h("span", { class: "spacer" }),
+      h("small", { class: "muted" }, [STYLES.find(([v]) => v === D0.style)?.[1], LEVELS.find(([v]) => v === D0.level)?.[1], `${D0.minutes} daq`, D0.goal].filter(Boolean).join(" · "))),
+    h("h1", { class: "study-h1" }, D0.article?.title || D0.topic),
+    steps, body));
+  drawSteps(); draw();
 }
