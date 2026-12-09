@@ -167,10 +167,12 @@ STYLE IS SACRED: if the user asks for a style (watercolor/akvarel, oil painting,
 
 const SIZES: Record<string, [number, number]> = { "1:1": [1024, 1024], "16:9": [1344, 768], "9:16": [768, 1344], "4:3": [1152, 864], "3:4": [864, 1152] };
 
-async function makeImage(uid: string | null, prompt: string, aspect: string, kind = "image"): Promise<{ url: string; provider: string; model: string; id: string | null }> {
+async function makeImageWith(uid: string, step: any, prompt: string, aspect: string) { return (await makeImage(uid, prompt, aspect, "video_asset", [step])).url; }
+
+async function makeImage(uid: string | null, prompt: string, aspect: string, kind = "image", only?: any[]): Promise<{ url: string; provider: string; model: string; id: string | null }> {
   const [w, h] = SIZES[aspect] ?? SIZES["1:1"];
   const s = await settings();
-  for (const step of await chain("image")) {
+  for (const step of only ?? await chain("image")) {
     const t0 = Date.now();
     const t = withTimeout(70_000);
     try {
@@ -178,9 +180,13 @@ async function makeImage(uid: string | null, prompt: string, aspect: string, kin
       let type = "image/jpeg";
       if (step.provider === "hf-space") {
         // Hugging Face Space (ZeroGPU): "space|api|flux"
-        const [space, api] = step.model.split("|");
+        const [space, api, tpl] = step.model.split("|");
         const fw = Math.round(Math.min(w, 1344) / 32) * 32, fh = Math.round(Math.min(h, 1344) / 32) * 32;
-        bytes = await gradioCall(space, api, [prompt, Math.floor(Math.random() * 1e9), true, fw, fh, 4], t.signal, "image");
+        const seed = Math.floor(Math.random() * 1e9);
+        const args = tpl === "fluxdev" ? [prompt, seed, true, fw, fh, 3.5, 24]
+          : tpl === "sd35t" ? [prompt, "blurry, low quality, watermark, text", seed, true, fw, fh, 0, 4]
+          : [prompt, seed, true, fw, fh, 4];
+        bytes = await gradioCall(space, api, args, t.signal, "image", 2);
         type = "image/webp";
         if (bytes[0] === 0x89) type = "image/png"; else if (bytes[0] === 0xff) type = "image/jpeg";
       } else if (step.provider === "cloudflare") {
@@ -386,7 +392,22 @@ async function routeAssignImage(req: Request, uid: string) {
 // ================================================================ AI VIDEO (generativ)
 // Hugging Face Space (Gradio, ZeroGPU) — bepul GPU kvotasi HF tokeni egasiga hisoblanadi
 const spaceHost = (id: string) => `https://${id.toLowerCase().replace(/[\/._]/g, "-")}.hf.space`;
-async function gradioCall(space: string, api: string, data: unknown[], signal: AbortSignal, kind: "video" | "image" = "video") {
+/** ZeroGPU navbati band bo'lsa ("error: null", 503, queue full) — qisqa kutib qayta urinadi. */
+async function gradioCall(space: string, api: string, data: unknown[], signal: AbortSignal, kind: "video" | "image" = "video", tries = 3): Promise<Uint8Array> {
+  let last: unknown = null;
+  for (let a = 0; a < tries; a++) {
+    try { return await gradioOnce(space, api, data, signal, kind); }
+    catch (e) {
+      last = e;
+      const m = errText(e);
+      if (signal.aborted || /quota|exceeded|401|403|404|422|qaytarmadi/i.test(m)) break;
+      await new Promise((r) => setTimeout(r, 2500 * (a + 1) + Math.random() * 1500));
+    }
+  }
+  throw last;
+}
+
+async function gradioOnce(space: string, api: string, data: unknown[], signal: AbortSignal, kind: "video" | "image" = "video") {
   const extRe = kind === "video" ? /\.(mp4|webm|mov)(\?|$)/i : /\.(png|jpe?g|webp)(\?|$)/i;
   const base = spaceHost(space);
   const auth: Record<string, string> = env("HF_TOKEN") ? { Authorization: `Bearer ${env("HF_TOKEN")}` } : {};
@@ -399,7 +420,7 @@ async function gradioCall(space: string, api: string, data: unknown[], signal: A
   for (const bl of blocks) {
     const ev = bl.match(/^event:\s*(\w+)/m)?.[1];
     const dat = bl.match(/^data:\s*(.*)$/m)?.[1] ?? "";
-    if (ev === "error") throw new Error("space xatosi: " + dat.slice(0, 200));
+    if (ev === "error") throw new Error(`space xatosi (${space}): ` + (dat && dat !== "null" ? dat.slice(0, 200) : "GPU navbati band yoki kvota tugagan"));
     if (ev === "complete") {
       const out = JSON.parse(dat);
       const find = (x: any): string | null => {
@@ -564,13 +585,16 @@ async function routeVideoShot(req: Request, uid: string) {
   await db.from("jobs").update({ stage: `shot ${i + 1}/${shots.length}`, data: { ...job.data, shots }, updated_at: new Date().toISOString() }).eq("id", job.id);
   try {
     if (!image) {
-      const k = await makeImage(uid, `${job.data.plan?.keyframe ?? shot.prompt}. ${job.data.plan?.bible ?? ""}`.slice(0, 1400), job.data.aspect ?? "16:9", "video_asset");
-      image = k.url;
+      // Boshlang'ich kadr chizilmasa ham to'xtamaymiz: matndan-video (LTX) yo'liga o'tamiz.
+      try {
+        const k = await makeImage(uid, `${job.data.plan?.keyframe ?? shot.prompt}. ${job.data.plan?.bible ?? ""}`.slice(0, 1400), job.data.aspect ?? "16:9", "video_asset");
+        image = k.url;
+      } catch (e) { console.warn("keyframe failed, text-to-video", errText(e)); image = null; }
     }
     const clip = await generateClip(uid, { prompt: shot.prompt, image_url: image, duration: Number(job.data.seconds_per_shot ?? 5), aspect: job.data.aspect ?? "16:9" });
     const { data: fresh } = await db.from("jobs").select("data,status").eq("id", job.id).single();
     const fs = fresh?.data?.shots ?? shots;
-    fs[i] = { ...fs[i], status: "done", url: clip.url, seconds: clip.seconds, start_image: image };
+    fs[i] = { ...fs[i], status: "done", url: clip.url, seconds: clip.seconds, start_image: image, error: null };
     await db.from("jobs").update({ data: { ...fresh?.data, shots: fs }, done_units: fs.filter((x: any) => x.status === "done").reduce((a: number, x: any) => a + Number(job.data.seconds_per_shot ?? 5), 0), updated_at: new Date().toISOString() }).eq("id", job.id);
     return json({ url: clip.url, seconds: clip.seconds, start_image: image });
   } catch (e) {
@@ -878,6 +902,41 @@ Deno.serve(async (req) => {
           const c = await generateClip(adm!.id, { prompt: b.prompt ?? "slow cinematic dolly in, birds flying, warm light", image_url: img, duration: b.duration ?? 5, aspect: b.aspect ?? "16:9" });
           return json({ ok: true, ...c, image: img, ms: Date.now() - t0 });
         } catch (e) { return json({ ok: false, error: errText(e) }); }
+      }
+      if (route === "models-list") {
+        const out: Record<string, unknown> = {};
+        await Promise.all(Object.entries(OPENAI_COMPAT).map(async ([name, p]) => {
+          try {
+            if (!env(p.key)) { out[name] = "kalit yo'q"; return; }
+            const r = await fetch(`${p.base}/models`, { headers: { Authorization: `Bearer ${env(p.key)}`, ...(p.headers ?? {}) } });
+            const d = await r.json();
+            const ids = (d.data ?? d.models ?? []).map((m: any) => String(m.id ?? m.name).replace(/^models\//, ""));
+            out[name] = name === "openrouter" ? ids.filter((x: string) => x.endsWith(":free")) : ids;
+          } catch (e) { out[name] = errText(e).slice(0, 120); }
+        }));
+        return json(out);
+      }
+      if (route === "chat-test") {
+        const b = await req.json();
+        const res: unknown[] = [];
+        for (const step of (b.steps ?? [])) {
+          const t0 = Date.now();
+          try { const r = await completeOnce(step, [{ role: "user", content: b.q ?? "O'zbekiston poytaxti qaysi shahar? Bir gap bilan o'zbekcha javob ber." }], { timeout: 40_000, max_tokens: 300 }); res.push({ step, ok: true, text: String(r.msg?.content ?? "").slice(0, 200), ms: Date.now() - t0 }); }
+          catch (e) { res.push({ step, ok: false, error: errText(e).slice(0, 200), ms: Date.now() - t0 }); }
+        }
+        return json(res);
+      }
+      if (route === "image-test") {
+        const b = await req.json();
+        const out: unknown[] = [];
+        for (const step of (b.steps ?? [])) {
+          const t0 = Date.now();
+          try {
+            const r = await makeImageWith(adm!.id, step, b.prompt ?? "watercolor painting of a teapot on a Samarkand rug", "1:1");
+            out.push({ step, ok: true, url: r, ms: Date.now() - t0 });
+          } catch (e) { out.push({ step, ok: false, error: errText(e).slice(0, 300), ms: Date.now() - t0 }); }
+        }
+        return json(out);
       }
       if (route === "research-test") {
         const b = await req.json();
