@@ -1318,6 +1318,8 @@ Deno.serve(async (req) => {
       if (route === "study-test") return await routeStudy(req, adm!.id);
       if (route === "study-build-test") return await routeStudyBuild(req, adm!.id);
       if (route === "study-grade-test") return await routeStudyGrade(req, adm!.id);
+      if (route === "study-curator-test") return await routeStudyCurator(req, adm!.id);
+      if (route === "study-report-test") return await routeStudyReport(req, adm!.id);
       if (route === "image-test") {
         const b = await req.json();
         const out: unknown[] = [];
