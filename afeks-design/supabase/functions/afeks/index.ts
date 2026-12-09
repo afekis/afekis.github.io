@@ -21,9 +21,9 @@ const sse = (gen: (send: (o: unknown) => void) => Promise<void>) => {
 
 /** Manba hakami: qat'iy JSON qaytaradi. */
 const judgeFor = (uid: string) => async (prompt: string) => (await completeChain(await chain("fast"), [
-  { role: "system", content: "You are a strict, careful source verifier for a school-safe research assistant. Output JSON only." },
+  { role: "system", content: "You are a strict, careful source verifier for a school-safe research assistant. Think briefly, then output ONE compact JSON object and nothing else." },
   { role: "user", content: prompt },
-], { json: true, max_tokens: 3000, temperature: 0, timeout: 30_000 }, uid, "search")).content;
+], { max_tokens: 6000, temperature: 0, timeout: 35_000 }, uid, "search")).content;
 const limitErr = (r: Reservation) => json({ error: r.error, code: r.code, state: r.state }, limitStatus(r.code));
 /** Ichki qadamlar (slayd rasmi, sahna rasmi, assignment bo'limi) uchun: yaqinda boshlangan asosiy ish bo'lishi shart. */
 async function ticketOk(uid: string, kinds: string[]) {
@@ -170,7 +170,14 @@ async function makeImage(uid: string | null, prompt: string, aspect: string, kin
     try {
       let bytes: Uint8Array | null = null;
       let type = "image/jpeg";
-      if (step.provider === "cloudflare") {
+      if (step.provider === "hf-space") {
+        // Hugging Face Space (ZeroGPU): "space|api|flux"
+        const [space, api] = step.model.split("|");
+        const fw = Math.round(Math.min(w, 1344) / 32) * 32, fh = Math.round(Math.min(h, 1344) / 32) * 32;
+        bytes = await gradioCall(space, api, [prompt, Math.floor(Math.random() * 1e9), true, fw, fh, 4], t.signal, "image");
+        type = "image/webp";
+        if (bytes[0] === 0x89) type = "image/png"; else if (bytes[0] === 0xff) type = "image/jpeg";
+      } else if (step.provider === "cloudflare") {
         const url = String(s.cloudflare_worker_url ?? "").trim();
         if (!url) continue;
         const r = await fetch(url, { method: "POST", signal: t.signal, headers: { "Content-Type": "application/json", ...(env("CF_WORKER_KEY") ? { Authorization: `Bearer ${env("CF_WORKER_KEY")}` } : {}) }, body: JSON.stringify({ prompt, steps: 6 }) });
@@ -373,7 +380,8 @@ async function routeAssignImage(req: Request, uid: string) {
 // ================================================================ AI VIDEO (generativ)
 // Hugging Face Space (Gradio, ZeroGPU) — bepul GPU kvotasi HF tokeni egasiga hisoblanadi
 const spaceHost = (id: string) => `https://${id.toLowerCase().replace(/[\/._]/g, "-")}.hf.space`;
-async function gradioCall(space: string, api: string, data: unknown[], signal: AbortSignal) {
+async function gradioCall(space: string, api: string, data: unknown[], signal: AbortSignal, kind: "video" | "image" = "video") {
+  const extRe = kind === "video" ? /\.(mp4|webm|mov)(\?|$)/i : /\.(png|jpe?g|webp)(\?|$)/i;
   const base = spaceHost(space);
   const auth: Record<string, string> = env("HF_TOKEN") ? { Authorization: `Bearer ${env("HF_TOKEN")}` } : {};
   const r = await fetch(`${base}/gradio_api/call/${api}`, { method: "POST", signal, headers: { "Content-Type": "application/json", ...auth }, body: JSON.stringify({ data }) });
@@ -391,14 +399,14 @@ async function gradioCall(space: string, api: string, data: unknown[], signal: A
       const find = (x: any): string | null => {
         if (!x) return null;
         if (typeof x === "object") {
-          if (typeof x.url === "string" && /\.(mp4|webm|mov)(\?|$)/i.test(x.url + (x.path ?? ""))) return x.url;
-          if (typeof x.path === "string" && /\.(mp4|webm|mov)$/i.test(x.path)) return x.url ?? `${base}/gradio_api/file=${x.path}`;
+          if (typeof x.url === "string" && (extRe.test(x.url) || extRe.test(String(x.path ?? "")))) return x.url;
+          if (typeof x.path === "string" && extRe.test(x.path)) return x.url ?? `${base}/gradio_api/file=${x.path}`;
           for (const v of Object.values(x)) { const f = find(v); if (f) return f; }
         }
         return null;
       };
       const url = find(out);
-      if (!url) throw new Error("space video qaytarmadi");
+      if (!url) throw new Error(`space ${kind} qaytarmadi`);
       const v = await fetch(url, { signal, headers: auth });
       if (!v.ok) throw new Error("space fayli yuklanmadi " + v.status);
       return new Uint8Array(await v.arrayBuffer());

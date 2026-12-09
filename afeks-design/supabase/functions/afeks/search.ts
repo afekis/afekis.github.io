@@ -114,13 +114,15 @@ export async function verifiedResearch(opts: { question: string; queries: string
   try {
     const raw = await opts.judge(`Savol/mavzu: "${opts.question}"
 ${opts.school ? "Auditoriya: maktab o'quvchisi — yoshga nomunosib, reklama, qimor, kattalar uchun sahifalar QAT'IY rad etiladi." : ""}
-Har bir sahifani tekshiring: matni shu savolga BEVOSITA aloqadormi (faqat bir xil so'z uchrashi yetmaydi), xavfsizmi, qanday manba (official = davlat/rasmiy idora, primary = ilmiy maqola/tadqiqot/xalqaro tashkilot, encyclopedia, edu, news, other), tashkilot/muallif nomi va sana (bo'lsa). Bir xil xabarning ko'chirmasi bo'lsa duplicate=true.
-Faqat JSON: {"items":[{"i":0,"relevant":true,"safe":true,"kind":"official","org":"...","date":"YYYY-MM-DD yoki bo'sh","duplicate":false}]}
+Har bir sahifani tekshiring: matni shu savolga BEVOSITA aloqadormi (faqat bir xil so'z uchrashi yetmaydi; boshqa bank/tashkilot, transport, musiqa kabi aloqasiz mavzu — rad), xavfsiz va yoshga mosmi, qanday manba: official (davlat/rasmiy idora), primary (ilmiy tadqiqot, xalqaro tashkilot), edu, encyclopedia, news, other. Bir xil xabarning ko'chirmasi — faqat birinchisini oling.
+Javob — FAQAT shu ixcham JSON (indekslar raqam): {"keep":[0,3],"kind":{"0":"encyclopedia","3":"official"},"org":{"3":"tashkilot nomi"},"date":{"3":"2024-05-01"}}
 
 ${readable.map((s, i) => `#${i} ${s.title}\nURL: ${s.url}\n${(s.text ?? "").slice(0, 700)}`).join("\n\n")}`);
-    const j = JSON.parse(raw.slice(raw.indexOf("{"), raw.lastIndexOf("}") + 1));
-    verdict = j.items ?? [];
-  } catch { verdict = readable.map((_, i) => ({ i, relevant: i < 4, safe: true, kind: "other" })); }
+    const body = raw.replace(/<think>[\s\S]*?<\/think>/g, "");
+    const j = JSON.parse(body.slice(body.indexOf("{"), body.lastIndexOf("}") + 1));
+    if (Array.isArray(j.items)) verdict = j.items;
+    else verdict = (j.keep ?? []).map((n: any) => Number(n)).filter((n: number) => Number.isInteger(n)).map((i: number) => ({ i, relevant: true, safe: true, kind: j.kind?.[i] ?? j.kind?.[String(i)] ?? "other", org: j.org?.[i] ?? j.org?.[String(i)], date: j.date?.[i] ?? j.date?.[String(i)] }));
+  } catch { verdict = []; /* hakam ishlamasa — tekshirilmagan manba ko'rsatilmaydi */ }
   const rank: Record<string, number> = { official: 0, primary: 1, edu: 2, encyclopedia: 3, news: 4, other: 5 };
   const ok = verdict.filter((v) => v && v.relevant && v.safe && !v.duplicate && readable[v.i])
     .sort((a, b) => (rank[a.kind] ?? 5) - (rank[b.kind] ?? 5))
