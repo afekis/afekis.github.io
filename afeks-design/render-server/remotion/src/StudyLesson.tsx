@@ -242,12 +242,15 @@ const Summary: React.FC<{ s: StudyScene; c: C }> = ({ s, c }) => {
   );
 };
 
-const SceneView: React.FC<{ s: StudyScene; c: C; i: number; total: string; captions: boolean }> = ({ s, c, i, total, captions }) => {
+const SceneView: React.FC<{ s: StudyScene; c: C; i: number; total: string; captions: boolean }> = ({ s: s0, c, i, total, captions }) => {
+  let s = s0;
   const f = useCurrentFrame();
   const { fps, width, height } = useVideoConfig();
   const u = Math.min(width, height) / 100;
   const n = Math.round((s.duration ?? 6) * fps);
   const fade = interpolate(f, [0, 8, n - 8, n], [0, 1, 1, 0], clamp);
+  const t = ["flow", "cycle", "timeline"].includes(s.type) && (s.items?.length ?? 0) < 2 ? "concept" : s.type === "formula" && !s.formula ? "concept" : s.type;
+  s = t === s.type ? s : { ...s, type: t as StudyScene["type"] };
   const body = s.type === "intro" ? <Intro s={s} c={c} total={total} />
     : s.type === "formula" ? <Formula s={s} c={c} />
     : s.type === "flow" ? <Flow s={s} c={c} />

@@ -752,7 +752,27 @@ TEST: aynan 4 ta savol; kamida bittadan oddiy, vaziyatli va xato_topish; to'g'ri
     x.duration = Math.round(Math.min(18, Math.max(MIN[x.type] ?? 5, w / 2.3 + 1.5)) * 10) / 10;
     if (x.type === "summary" && !(x.items?.length)) x.items = String(x.text ?? "").split(/(?<=[.!?])\s+/).filter(Boolean).slice(0, 4);
     if (x.formula) x.formula = String(x.formula).replace(/\^2/g, "²").replace(/\^3/g, "³").replace(/\*/g, "·");
+    // sxema sahnasida band bo'lmasa — matndan ajratamiz, bo'lmasa oddiy tushuncha sahnasiga aylantiramiz
+    if (["flow", "cycle", "timeline"].includes(x.type) && !(x.items?.length >= 2)) {
+      const parts = String(x.text ?? "").split(/\s*(?:→|->|;|,|\/)\s*/).map((t) => t.trim()).filter((t) => t.length > 1).slice(0, 6);
+      if (parts.length >= 2) x.items = parts; else x.type = "concept";
+    }
+    if (x.type === "compare" && !(x.pairs?.length >= 2) && !(x.left && x.right)) x.type = "concept";
+    if (x.type === "formula" && !x.formula) x.type = "concept";
   });
+  // Fakt tekshiruvi: diktor matni va ekrandagi matn maqolaga zid bo'lmasin
+  try {
+    const chk = await completeChain(await chain("afeks-3.1-pro"), [
+      { role: "system", content: `Siz qat'iy fan muharririsiz. Video dars sahnalaridagi har bir "narration" va "text" ni MAQOLA va umumiy fan bilimiga ko'ra tekshiring. Noto'g'ri, chalg'ituvchi yoki maqolada yo'q raqam/fakt bo'lsa — to'g'rilangan variantini bering (uslub va uzunlikni saqlang). FAQAT JSON: {"fixes":[{"i":0,"narration":"to'g'rilangan matn yoki null","text":"to'g'rilangan matn yoki null","why":"qisqa sabab"}]}. Xato bo'lmasa fixes bo'sh.` },
+      { role: "user", content: JSON.stringify({ maqola: art.slice(0, 6000), sahnalar: scenes.map((x: any, i: number) => ({ i, title: x.title, text: x.text, narration: x.narration, items: x.items, answer: x.answer })) }) },
+    ], { json: true, max_tokens: 2500, temperature: 0.1, timeout: 45_000 }, uid, "study");
+    for (const f of (parseJsonLoose(chk.content).fixes ?? [])) {
+      const x = scenes[Number(f.i)];
+      if (!x) continue;
+      if (f.narration) x.narration = String(f.narration);
+      if (f.text) x.text = String(f.text);
+    }
+  } catch (e) { console.warn("study fact-check skipped", errText(e)); }
   const test = (B.test ?? []).filter((q: any) => q?.q && Array.isArray(q.options) && q.options.length >= 3).slice(0, 4)
     .map((q: any) => ({ type: ["oddiy", "vaziyatli", "xato_topish"].includes(q.type) ? q.type : "oddiy", q: String(q.q), options: q.options.slice(0, 5).map(String), answer: Math.min(Math.max(Number(q.answer) || 0, 0), q.options.length - 1), why: String(q.why ?? "") }));
   if (scenes.length < 3 || test.length < 4 || !(B.curator?.questions?.length >= 2)) return json({ error: "Dars to'liq tuzilmadi, qayta urinib ko'ring.", stage: "study", retry: true }, 502);
