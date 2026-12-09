@@ -1,4 +1,5 @@
 // AFEKS Design — internetdan izlanish: Bing + Wikipedia + manba sahifalarini o'qish
+import { env } from "./lib.ts";
 const UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 export type Source = { title: string; url: string; snippet?: string; text?: string };
 
@@ -83,13 +84,30 @@ export async function webResearch(queries: string[], lang = "uz", maxSources = 8
   return results.filter((s) => (s.text ?? "").length > 120).slice(0, maxSources);
 }
 
+// ---------------- Rasmiy qidiruv API'lari (kalit bo'lsa): Brave, Tavily. Bing serverdan cheklangan natija beradi.
+async function braveSearch(q: string, n = 8): Promise<Source[]> {
+  const k = env("BRAVE_API_KEY"); if (!k) return [];
+  const r = await fetch(`https://api.search.brave.com/res/v1/web/search?q=${encodeURIComponent(q)}&count=${n}&safesearch=strict`, { headers: { "X-Subscription-Token": k, accept: "application/json" }, signal: AbortSignal.timeout(10_000) });
+  if (!r.ok) throw new Error("brave " + r.status);
+  const d = await r.json();
+  return (d.web?.results ?? []).map((x: any) => ({ title: strip(x.title ?? ""), url: x.url, snippet: strip(x.description ?? "") }));
+}
+async function tavilySearch(q: string, n = 8): Promise<Source[]> {
+  const k = env("TAVILY_API_KEY"); if (!k) return [];
+  const r = await fetch("https://api.tavily.com/search", { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${k}` }, body: JSON.stringify({ query: q, max_results: n, search_depth: "advanced", include_raw_content: true }), signal: AbortSignal.timeout(20_000) });
+  if (!r.ok) throw new Error("tavily " + r.status);
+  const d = await r.json();
+  return (d.results ?? []).map((x: any) => ({ title: x.title ?? "", url: x.url, snippet: x.content ?? "", text: String(x.raw_content ?? x.content ?? "").slice(0, 4500) }));
+}
+export const searchApis = () => ({ brave: !!env("BRAVE_API_KEY"), tavily: !!env("TAVILY_API_KEY") });
+
 // ================================================================ Tekshirilgan manbalar (TZ-01, TZ-15, TZ-24)
 const BAD = /porn|xxx|sex|xvideo|hentai|escort|casino|1xbet|mostbet|melbet|bet365|betting|gambl|slots?\b|dating|onlyfans|torrent|crack|keygen|warez|nsfw|adult/i;
 const SPAMMY = /pinterest\.|facebook\.com|instagram\.com|tiktok\.com|vk\.com\/|ok\.ru|youtube\.com\/shorts|t\.me\/|quora\.com\/profile/i;
 export type Checked = Source & { org?: string; date?: string; kind?: string };
 export type ResearchResult = { sources: Checked[]; checked: number; wanted: number; rejected: number; debug?: any };
 /** Nomzodlarni yig'adi, sahifani o'qiydi, AI hakam bilan mavzuga moslik/xavfsizlikni tekshiradi. judge — JSON qaytaruvchi LLM chaqiruvi. */
-export async function verifiedResearch(opts: { question: string; queries: string[]; wiki?: Record<string, string>; lang?: string; wanted?: number; school?: boolean; judge: (prompt: string) => Promise<string> }): Promise<ResearchResult> {
+export async function verifiedResearch(opts: { question: string; queries: string[]; wiki?: Record<string, string>; urls?: string[]; lang?: string; wanted?: number; school?: boolean; judge: (prompt: string) => Promise<string> }): Promise<ResearchResult> {
   const wanted = opts.wanted ?? 10;
   const seen = new Set<string>();
   const cands: Checked[] = [];
@@ -101,11 +119,17 @@ export async function verifiedResearch(opts: { question: string; queries: string
   };
   const wikiPlan = Object.entries(opts.wiki ?? {}).filter(([L, t]) => ["en", "uz", "ru"].includes(L) && String(t ?? "").trim());
   if (!wikiPlan.length) wikiPlan.push(["en", opts.queries.find((q) => /^[\x00-\x7F]+$/.test(q)) ?? opts.queries[0]]);
-  const bing = await Promise.allSettled(opts.queries.slice(0, 4).map((q) => bingSearch(q, /site:\S+\.uz|[ʻ‘’]|o'|g'/.test(q) ? "uz" : "en", 8)));
-  const wikis = await Promise.allSettled(wikiPlan.map(([L, t]) => wikiSearch(String(t), L, 2, true)));
+  const api = searchApis();
+  const engine = (q: string) => api.tavily ? tavilySearch(q, 8) : api.brave ? braveSearch(q, 8) : bingSearch(q, /site:\S+\.uz|[ʻ‘’]|o'|g'/.test(q) ? "uz" : "en", 8);
+  const direct: Checked[] = (opts.urls ?? []).filter((u) => /^https:\/\/[^\s]+$/.test(u)).slice(0, 5).map((u) => ({ title: u.replace(/^https:\/\/(www\.)?/, "").slice(0, 80), url: u }));
+  const [bing, wikis] = await Promise.all([
+    Promise.allSettled(opts.queries.slice(0, 4).map((q) => engine(q))),
+    Promise.allSettled(wikiPlan.map(([L, t]) => wikiSearch(String(t), L, 3, true))),
+  ]);
   for (const w of wikis) if (w.status === "fulfilled") for (const s of w.value) add(s);
+  for (const d of direct) add(d);
   for (const b of bing) if (b.status === "fulfilled") for (const s of b.value) add(s);
-  const pool = cands.slice(0, 22);
+  const pool = cands.slice(0, 24);
   const texts = await Promise.all(pool.map((s) => (s.text ? Promise.resolve(s.text) : fetchPage(s.url, 4500))));
   pool.forEach((s, i) => { s.text = texts[i] || ""; });
   const readable = pool.filter((s) => (s.text ?? "").length > 300 && !BAD.test((s.text ?? "").slice(0, 3000)));
