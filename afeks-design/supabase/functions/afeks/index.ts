@@ -2,7 +2,7 @@
 // Barcha API kalitlar Supabase Secrets / Vault'da. Kodda hech qanday kalit yo'q.
 import {
   db, env, loadSecrets, json, CORS, settings, chain, cost, getUser, profile, reserve, settle, release, limitStatus, type Reservation, logGen,
-  withTimeout, errText, uploadMedia, b64ToBytes, bytesToB64, MODEL_NAMES, MODEL_MIN, MODEL_ROLE, modelAllowed, normModel, OPENAI_COMPAT, hasKey, type Step,
+  withTimeout, errText, uploadMedia, b64ToBytes, bytesToB64, MODEL_NAMES, MODEL_MIN, MODEL_ROLE, modelAllowed, normModel, OPENAI_COMPAT, baseOf, hasKey, type Step,
 } from "./lib.ts";
 import { completeChain, completeOnce, streamChain, parseJsonLoose, type Msg } from "./llm.ts";
 import { webResearch, verifiedResearch, wikiSearch, type Source, type ResearchResult } from "./search.ts";
@@ -1073,7 +1073,7 @@ Deno.serve(async (req) => {
         await Promise.all(Object.entries(OPENAI_COMPAT).map(async ([name, p]) => {
           try {
             if (!env(p.key)) { out[name] = "kalit yo'q"; return; }
-            const r = await fetch(`${p.base}/models`, { headers: { Authorization: `Bearer ${env(p.key)}`, ...(p.headers ?? {}) } });
+            const r = await fetch(`${baseOf(p)}/models`, { headers: { Authorization: `Bearer ${env(p.key)}`, ...(p.headers ?? {}) } });
             const d = await r.json();
             const ids = (d.data ?? d.models ?? []).map((m: any) => String(m.id ?? m.name).replace(/^models\//, ""));
             out[name] = name === "openrouter" ? ids.filter((x: string) => x.endsWith(":free")) : ids;
@@ -1090,6 +1090,12 @@ Deno.serve(async (req) => {
           catch (e) { res.push({ step, ok: false, error: errText(e).slice(0, 200), ms: Date.now() - t0 }); }
         }
         return json(res);
+      }
+      if (route === "key-check") {
+        const out: Record<string, unknown> = {};
+        try { const r = await fetch("https://openrouter.ai/api/v1/key", { headers: { Authorization: `Bearer ${env("OPENROUTER_API_KEY")}` } }); out.openrouter_key = (await r.json()).data; } catch (e) { out.openrouter_key = errText(e); }
+        try { const r = await fetch("https://huggingface.co/api/whoami-v2", { headers: { Authorization: `Bearer ${env("HF_TOKEN")}` } }); const d = await r.json(); out.hf = { name: d.name, plan: d.isPro ? "PRO" : "free", type: d.type, role: d.auth?.accessToken?.role }; } catch (e) { out.hf = errText(e); }
+        return json(out);
       }
       if (route === "study-test") return await routeStudy(req, adm!.id);
       if (route === "image-test") {

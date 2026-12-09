@@ -1,5 +1,5 @@
 // AFEKS Design — LLM zanjirlari (bir model ishlamasa keyingisi, uzilsa davom ettiradi)
-import { env, logGen, withTimeout, errText, hasKey, OPENAI_COMPAT, LAST_RESORT, type Step } from "./lib.ts";
+import { env, logGen, withTimeout, errText, hasKey, OPENAI_COMPAT, LAST_RESORT, baseOf, keysOf, coolDown, isCool, type Step } from "./lib.ts";
 
 export type Msg = { role: "system" | "user" | "assistant"; content: any };
 type Opts = { max_tokens?: number; temperature?: number; json?: boolean; timeout?: number; extra?: Record<string, unknown> };
@@ -11,16 +11,24 @@ export async function completeOnce(step: Step, messages: Msg[], opts: Opts = {})
   try {
     const body: Record<string, unknown> = { model: step.model, messages, temperature: opts.temperature ?? 0.7, max_tokens: opts.max_tokens ?? 2048, ...(opts.extra ?? {}) };
     if (opts.json) body.response_format = { type: "json_object" };
-    const r = await fetch(`${p.base}/chat/completions`, {
-      method: "POST", signal: t.signal,
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${env(p.key)}`, ...(p.headers ?? {}) },
-      body: JSON.stringify(body),
-    });
-    const txt = await r.text();
-    if (!r.ok) throw new Error(`${step.provider} ${r.status}: ${txt.slice(0, 300)}`);
+    let txt = "", status = 0;
+    for (const key of keysOf(p)) {
+      if (isCool(`${step.provider}:${key.slice(-6)}`)) continue;
+      const r = await fetch(`${baseOf(p)}/chat/completions`, {
+        method: "POST", signal: t.signal,
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}`, ...(p.headers ?? {}) },
+        body: JSON.stringify(body),
+      });
+      txt = await r.text(); status = r.status;
+      if (r.ok) break;
+      if (r.status === 429 || r.status === 402) coolDown(`${step.provider}:${key.slice(-6)}`, `${r.status} ${txt}`);
+      else break;
+    }
+    if (status < 200 || status >= 300) throw new Error(`${step.provider} ${status || "kalit band"}: ${txt.slice(0, 300)}`);
     const d = JSON.parse(txt);
     const msg = d.choices?.[0]?.message ?? {};
-    const content = typeof msg.content === "string" ? msg.content : (msg.content ?? []).map((x: any) => x.text ?? "").join("");
+    let content = typeof msg.content === "string" ? msg.content : (msg.content ?? []).map((x: any) => x.text ?? "").join("");
+    content = content.replace(/<(thought|think)>[\s\S]*?<\/\1>/g, "").trim();
     if (!content && !msg.images) throw new Error(`${step.provider}: bo'sh javob`);
     return { content: content as string, raw: d, msg };
   } finally { t.done(); }
@@ -30,11 +38,14 @@ export async function completeChain(steps: Step[], messages: Msg[], opts: Opts =
   const errors: string[] = [];
   for (const step of [...steps, LAST_RESORT]) {
     if (!hasKey(step.provider) || !OPENAI_COMPAT[step.provider]) continue;
+    const ck = `${step.provider}|${step.model}`;
+    if (isCool(ck) && step !== LAST_RESORT) { errors.push(`${ck}: vaqtincha band`); continue; }
     const t0 = Date.now();
     try {
       const r = await completeOnce(step, messages, opts);
       return { ...r, step, ms: Date.now() - t0 };
     } catch (e) {
+      coolDown(ck, errText(e));
       errors.push(errText(e));
       await logGen({ user_id: uid, kind, provider: step.provider, model: step.model, status: "error", error: errText(e), duration_ms: Date.now() - t0 });
     }
@@ -45,7 +56,9 @@ export async function completeChain(steps: Step[], messages: Msg[], opts: Opts =
 /** Streaming. Hodisalar: think (fikrlash), delta (javob), done, error. Provayder nomi foydalanuvchiga chiqmaydi. */
 export async function* streamChain(steps: Step[], messages: Msg[], opts: { max_tokens?: number; temperature?: number }, uid: string, kind = "chat") {
   let acc = "";
-  const all = [...steps, LAST_RESORT].filter((s) => hasKey(s.provider) && OPENAI_COMPAT[s.provider]);
+  const avail = [...steps, LAST_RESORT].filter((s) => hasKey(s.provider) && OPENAI_COMPAT[s.provider]);
+  // band bo'lganlarni oxiriga suramiz (butunlay tashlamaymiz — boshqa hech narsa qolmasa sinab ko'riladi)
+  const all = [...avail.filter((s) => !isCool(`${s.provider}|${s.model}`)), ...avail.filter((s) => isCool(`${s.provider}|${s.model}`))];
   for (let i = 0; i < all.length; i++) {
     const step = all[i];
     const p = OPENAI_COMPAT[step.provider];
@@ -57,11 +70,20 @@ export async function* streamChain(steps: Step[], messages: Msg[], opts: { max_t
     try {
       const extra: Record<string, unknown> = {};
       if (step.provider === "gemini") extra.extra_body = { google: { thinking_config: { include_thoughts: true } } };
-      const r = await fetch(`${p.base}/chat/completions`, {
-        method: "POST", signal: t.signal,
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${env(p.key)}`, ...(p.headers ?? {}) },
-        body: JSON.stringify({ model: step.model, messages: msgs, stream: true, temperature: opts.temperature ?? 0.7, max_tokens: opts.max_tokens ?? 4096, ...extra }),
-      });
+      let r: Response | null = null;
+      for (const key of keysOf(p)) {
+        if (isCool(`${step.provider}:${key.slice(-6)}`)) continue;
+        r = await fetch(`${baseOf(p)}/chat/completions`, {
+          method: "POST", signal: t.signal,
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}`, ...(p.headers ?? {}) },
+          body: JSON.stringify({ model: step.model, messages: msgs, stream: true, temperature: opts.temperature ?? 0.7, max_tokens: opts.max_tokens ?? 4096, ...extra }),
+        });
+        if (r.ok || (r.status !== 429 && r.status !== 402)) break;
+        const et = await r.text();
+        coolDown(`${step.provider}:${key.slice(-6)}`, `${r.status} ${et}`);
+        r = new Response(et, { status: r.status });
+      }
+      if (!r) throw new Error(`${step.provider}: barcha kalitlar band`);
       if (!r.ok || !r.body) throw new Error(`${step.provider} ${r.status}: ${(await r.text()).slice(0, 300)}`);
       const reader = r.body.getReader();
       const dec = new TextDecoder();
@@ -85,6 +107,7 @@ export async function* streamChain(steps: Step[], messages: Msg[], opts: { max_t
           if (reasoning) yield { t: "think", v: reasoning };
           let c: string = delta.content ?? "";
           // Gemini fikrlarini <thought> teglari bilan yuboradi
+          if (c) c = c.replace(/<think>/g, "<thought>").replace(/<\/think>/g, "</thought>");
           if (c && (c.includes("<thought>") || inThought)) {
             let out = "";
             while (c) {
@@ -108,6 +131,7 @@ export async function* streamChain(steps: Step[], messages: Msg[], opts: { max_t
       yield { t: "done", text: acc };
       return;
     } catch (e) {
+      coolDown(`${step.provider}|${step.model}`, errText(e));
       await logGen({ user_id: uid, kind, provider: step.provider, model: step.model, status: "error", error: errText(e), duration_ms: Date.now() - t0 });
       if (i < all.length - 1) yield { t: "switch" };
     } finally { t.done(); }

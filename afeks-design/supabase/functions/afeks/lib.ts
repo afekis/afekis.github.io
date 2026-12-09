@@ -35,7 +35,32 @@ export const OPENAI_COMPAT: Record<string, { base: string; key: string; headers?
     headers: { "HTTP-Referer": "https://afekis.github.io/afeks-design/", "X-Title": "AFEKS Design" },
   },
   pollinations: { base: "https://gen.pollinations.ai/v1", key: "POLLINATIONS_API_KEY" },
+  // Bepul / bepul kreditli provayderlar — kalit Vault'ga qo'shilsa avtomatik yoqiladi
+  hf: { base: "https://router.huggingface.co/v1", key: "HF_TOKEN" },
+  cerebras: { base: "https://api.cerebras.ai/v1", key: "CEREBRAS_API_KEY" },
+  github: { base: "https://models.github.ai/inference", key: "GITHUB_MODELS_TOKEN" },
+  nvidia: { base: "https://integrate.api.nvidia.com/v1", key: "NVIDIA_API_KEY" },
+  cloudflare: { base: "https://api.cloudflare.com/client/v4/accounts/{CF_ACCOUNT_ID}/ai/v1", key: "CLOUDFLARE_API_TOKEN" },
+  together: { base: "https://api.together.xyz/v1", key: "TOGETHER_API_KEY" },
+  chutes: { base: "https://llm.chutes.ai/v1", key: "CHUTES_API_KEY" },
+  zhipu: { base: "https://open.bigmodel.cn/api/paas/v4", key: "ZHIPU_API_KEY" },
+  cohere: { base: "https://api.cohere.ai/compatibility/v1", key: "COHERE_API_KEY" },
+  deepseek: { base: "https://api.deepseek.com/v1", key: "DEEPSEEK_API_KEY" },
+  modelscope: { base: "https://api-inference.modelscope.cn/v1", key: "MODELSCOPE_API_KEY" },
 };
+
+/** {CF_ACCOUNT_ID} kabi joylarni Vault'dan to'ldiradi */
+export const baseOf = (p: { base: string }) => p.base.replace(/\{(\w+)\}/g, (_, k) => env(k));
+/** Bitta provayderga bir nechta kalit: GROQ_API_KEY, GROQ_API_KEY_2, GROQ_API_KEY_3 … (limit tugasa keyingisi) */
+export const keysOf = (p: { key: string }) => [env(p.key), env(p.key + "_2"), env(p.key + "_3"), env(p.key + "_4")].filter(Boolean);
+
+// Yaqinda limitga urilgan provayder/model'ni bir muddat chetlab o'tamiz (javob tezroq chiqadi)
+const COOL = new Map<string, number>();
+export function coolDown(key: string, err: string) {
+  const ms = /\b402\b|payment|billing|subscription|balance/i.test(err) ? 15 * 60_000 : /\b429\b|rate|quota|high demand|\b503\b/i.test(err) ? 60_000 : 0;
+  if (ms) COOL.set(key, Date.now() + ms);
+}
+export const isCool = (key: string) => (COOL.get(key) ?? 0) > Date.now();
 export const LAST_RESORT: Step = { provider: "pollinations", model: "openai" };
 
 export function hasKey(provider: string) {
@@ -45,7 +70,7 @@ export function hasKey(provider: string) {
   if (provider === "gemini-image") return !!env("GEMINI_API_KEY");
   if (provider === "openrouter-video") return !!env("OPENROUTER_API_KEY");
   const p = OPENAI_COMPAT[provider];
-  if (p) return !!env(p.key);
+  if (p) return !!env(p.key) && [...p.base.matchAll(/\{(\w+)\}/g)].every((m) => !!env(m[1]));
   if (provider === "huggingface") return !!env("HF_TOKEN");
   return false;
 }
