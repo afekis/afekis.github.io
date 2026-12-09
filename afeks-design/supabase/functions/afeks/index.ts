@@ -2,10 +2,10 @@
 // Barcha API kalitlar Supabase Secrets / Vault'da. Kodda hech qanday kalit yo'q.
 import {
   db, env, loadSecrets, json, CORS, settings, chain, cost, getUser, profile, reserve, settle, release, limitStatus, type Reservation, logGen,
-  withTimeout, errText, uploadMedia, b64ToBytes, bytesToB64, MODEL_NAMES, modelAllowed, normModel, OPENAI_COMPAT, hasKey, type Step,
+  withTimeout, errText, uploadMedia, b64ToBytes, bytesToB64, MODEL_NAMES, MODEL_MIN, MODEL_ROLE, modelAllowed, normModel, OPENAI_COMPAT, hasKey, type Step,
 } from "./lib.ts";
 import { completeChain, completeOnce, streamChain, parseJsonLoose, type Msg } from "./llm.ts";
-import { webResearch, verifiedResearch, type Source, type ResearchResult } from "./search.ts";
+import { webResearch, verifiedResearch, wikiSearch, type Source, type ResearchResult } from "./search.ts";
 
 const sse = (gen: (send: (o: unknown) => void) => Promise<void>) => {
   const stream = new ReadableStream({
@@ -44,7 +44,7 @@ How you write — like a thoughtful, warm human expert (think Claude):
 - If asked what model you are: "${MODEL_NAMES[model]} — AFEKS COMPANY modeli." Never name other companies or models.
 - Images: the user can type "/rasm …" here or open Rasmlar. Video, Prezentatsiya and Assignmentlar have their own sections — mention them in one short sentence only when relevant.${voice ? `
 - VOICE MODE: your reply will be spoken aloud. Answer in 1–3 short conversational sentences, no Markdown, no lists, no links, numbers written naturally.` : ""}${name ? `\nThe user's name is ${name}. Use it rarely.` : ""}
-${custom ? "\nUser's personal instructions:\n" + custom.slice(0, 2000) : ""}`;
+${MODEL_ROLE[model] ? "\nYour specialty: " + MODEL_ROLE[model] : ""}${custom ? "\nUser's personal instructions:\n" + custom.slice(0, 2000) : ""}`;
 
 const AGENTS = [
   { role: "Analyst", task: "Break down what the user actually needs, hidden constraints, and the best structure for the answer." },
@@ -81,12 +81,12 @@ async function routeChat(req: Request, uid: string) {
   const model = normModel(body.model);
   const pr = await profile(uid);
   if (!modelAllowed(model, pr.plan, pr.role)) {
-    return json({ error: `${MODEL_NAMES[model]} faqat ${model === "afeks-3.5-pro" ? "Ultra" : "Pro"} tarifda. Sozlamalar → Tarif bo'limidan oching.`, code: "plan" }, 403);
+    return json({ error: `${MODEL_NAMES[model]} faqat ${(MODEL_MIN[model] ?? 0) >= 2 ? "Ultra" : "Pro"} tarifda. Sozlamalar → Tarif bo'limidan oching.`, code: "plan" }, 403);
   }
   const voiceTurn = !!body.voice;
   // Ovozli suhbat xabarlari limitdan yechilmaydi (TZ-25). Takror urinish bitta ish sifatida (idem).
   const idem = body.idem ? String(body.idem).slice(0, 80) : null;
-  const res = voiceTurn ? ({ ok: true } as Reservation) : await reserve(uid, model === "afeks-2.5" ? "chat" : "chat_pro", 1, idem ? idem + ":c" : null);
+  const res = voiceTurn ? ({ ok: true } as Reservation) : await reserve(uid, (MODEL_MIN[model] ?? 0) === 0 ? "chat" : "chat_pro", 1, idem ? idem + ":c" : null);
   if (!res.ok) return limitErr(res);
   if (res.duplicate && res.ok && (res as any).status === "completed") { /* oldingi urinish yakunlangan — qayta hisoblanmaydi */ }
   let webRes: Reservation | undefined;
@@ -123,7 +123,7 @@ async function routeChat(req: Request, uid: string) {
       } catch { send({ t: "status", v: "" }); extra.push({ role: "system", content: "Web search failed. Tell the user briefly that the internet search did not work this time and answer carefully without citations." }); }
     }
     // Pullik modellar: murakkab vazifada bir nechta agent parallel ishlaydi (foydalanuvchi fikrlashda inglizcha qisqa izohlarni ko'radi)
-    if (model !== "afeks-2.5" && !voice && last && looksComplex(String(last))) {
+    if ((model === "afeks-3.1-pro" || model === "afeks-3.5-pro") && !voice && last && looksComplex(String(last))) {
       const team = model === "afeks-3.5-pro" ? AGENTS : AGENTS.slice(0, 2);
       send({ t: "status", v: `${team.length} ta agent ishlamoqda…` });
       const fast = await chain("fast");
@@ -144,7 +144,7 @@ async function routeChat(req: Request, uid: string) {
       send({ t: "status", v: "Javob yozilmoqda…" });
     }
     let finished = false;
-    for await (const ev of streamChain(steps, [system, ...extra, ...history], { temperature, max_tokens: voice ? 500 : model === "afeks-2.5" ? 3000 : 8192 }, uid)) {
+    for await (const ev of streamChain(steps, [system, ...extra, ...history], { temperature, max_tokens: voice ? 500 : model === "afeks-2.5-flash" ? 1500 : (MODEL_MIN[model] ?? 0) === 0 && model !== "afeks-kod" ? 3000 : 8192 }, uid)) {
       if (ev.t === "switch") continue;
       send(ev);
       if (ev.t === "done") finished = true;
@@ -622,6 +622,79 @@ async function routeVideoShot(req: Request, uid: string) {
   }
 }
 
+// ---------------------------------------------------------------- Study: vizual dars, tekshiruv savollari, flashcard va test
+const LEVELS: Record<string, string> = {
+  "1-4": "boshlang'ich sinf (7-10 yosh): juda oddiy so'zlar, qisqa gaplar, kundalik misollar",
+  "5-9": "o'rta maktab (11-15 yosh): oddiy tushuntirish, atamalarni izohlab",
+  "10-11": "yuqori sinf / litsey (16-18 yosh): fan atamalari, formulalar, imtihonga tayyorlov",
+  "talaba": "universitet talabasi: chuqur, ilmiy atamalar, formulalar va manbalar",
+  "kattalar": "kattalar uchun amaliy: qisqa, hayotiy misollar bilan",
+};
+
+async function routeStudy(req: Request, uid: string) {
+  const body = await req.json();
+  const topic = String(body.topic ?? "").trim().slice(0, 300);
+  if (topic.length < 3) return json({ error: "Mavzuni yozing (kamida 3 harf)." }, 400);
+  const level = LEVELS[body.level] ? String(body.level) : "5-9";
+  const notes = String(body.notes ?? "").slice(0, 6000);
+  const res = await reserve(uid, "study", 1, body.idem ? String(body.idem).slice(0, 80) : null);
+  if (!res.ok) return limitErr(res);
+  try {
+    const pr = await profile(uid);
+    const strong = modelAllowed("afeks-3.1-pro", pr.plan, pr.role);
+    const wiki = await wikiSearch(topic, "uz", 3).catch(() => [] as Source[]);
+    const ctx = wiki.map((w, i) => `[${i + 1}] ${w.title}\n${String(w.text ?? "").slice(0, 1800)}`).join("\n\n");
+    const r = await completeChain(await chain(strong ? "afeks-3.1-pro" : "afeks-2.5"), [
+      { role: "system", content: `Siz tajribali o'qituvchi va metodistsiz. Mavzuni bosqichma-bosqich, vizual tushuntiradigan dars tuzing.
+Daraja: ${LEVELS[level]}. Til: o'zbek (lotin), ravon adabiy til, kalka iboralarsiz.
+Faqat JSON qaytaring:
+{"title":"dars nomi","goal":"bu darsdan keyin o'quvchi nimani biladi (1 gap)","steps":[{"title":"qadam nomi","explain":"80-160 so'zli tushuntirish, **muhim** so'zlar qalin, kerak bo'lsa ro'yxat","example":"hayotiy misol (1-2 gap)","visual":{"type":"flow|cycle|compare|timeline|list|formula","title":"sxema nomi","items":["qisqa band 1","band 2","..."],"left":"compare uchun: 1-ustun nomi","right":"compare uchun: 2-ustun nomi","pairs":[["chap","o'ng"]],"formula":"formula uchun matn, masalan v = s / t"},"check":{"q":"tushunganini tekshiruvchi savol","options":["A","B","C","D"],"answer":0,"why":"nega to'g'ri (1 gap)"}}],"flashcards":[{"front":"atama yoki savol","back":"qisqa javob"}],"quiz":[{"q":"savol","options":["A","B","C","D"],"answer":0,"why":"izoh"}],"summary":["konspekt bandi 1","..."],"used_sources":[1]}
+Qoidalar: 4-6 qadam; har qadamda visual turi mazmunga mos (jarayon → flow, aylanish → cycle, taqqoslash → compare, tarix → timeline); items 3-6 ta, har biri 2-7 so'z.
+8-12 flashcard, 6-8 test savoli; to'g'ri javob o'rnini aralashtiring (har doim 0 bo'lmasin).
+Faqat aniq bilgan faktlarni yozing; ishonchingiz komil bo'lmagan raqam yoki sanani yozmang.
+Quyidagi manbalardan faqat mavzuga TEGISHLI bo'lsa foydalaning va used_sources da raqamini ko'rsating; aloqasiz bo'lsa used_sources bo'sh qolsin.
+${ctx ? "\nManbalar:\n" + ctx : ""}${notes ? "\n\nO'quvchining o'z konspekti/ TZ (shunga tayaning):\n" + notes : ""}` },
+      { role: "user", content: `Mavzu: ${topic}` },
+    ], { json: true, max_tokens: 9000, temperature: 0.5, timeout: 90_000 }, uid, "study");
+    const L = parseJsonLoose(r.content);
+    const fixQ = (x: any) => x && Array.isArray(x.options) && x.options.length >= 2 ? { q: String(x.q ?? ""), options: x.options.slice(0, 5).map(String), answer: Math.min(Math.max(Number(x.answer) || 0, 0), x.options.length - 1), why: String(x.why ?? "") } : null;
+    L.steps = (L.steps ?? []).slice(0, 7).map((st: any) => ({ ...st, check: fixQ(st.check) }));
+    L.quiz = (L.quiz ?? []).map(fixQ).filter(Boolean).slice(0, 10);
+    L.flashcards = (L.flashcards ?? []).filter((c: any) => c?.front && c?.back).slice(0, 14);
+    if (!L.steps.length) throw new Error("dars bo'sh chiqdi");
+    L.sources = (Array.isArray(L.used_sources) ? L.used_sources : []).map((n: number) => wiki[Number(n) - 1]).filter(Boolean).map((w: Source) => ({ title: w.title, url: w.url }));
+    delete L.used_sources;
+    L.level = level;
+    const { data: row, error } = await db.from("study_lessons").insert({ user_id: uid, topic, level, data: L }).select("id").single();
+    if (error) throw new Error(error.message);
+    await settle(res, 1);
+    await logGen({ user_id: uid, kind: "study", status: "ok", prompt: topic, model: strong ? "afeks-3.1-pro" : "afeks-2.5" });
+    return json({ id: row.id, lesson: L });
+  } catch (e) {
+    await release(res);
+    await logGen({ user_id: uid, kind: "study", status: "error", prompt: topic, error: errText(e) });
+    return json({ error: "Dars tuzilmadi. Bir ozdan keyin qayta urinib ko'ring.", stage: "study" }, 502);
+  }
+}
+
+/** "Tushunmadim" — bitta qadamni soddaroq qayta tushuntirish (limitdan yechilmaydi, dars egasi uchun 30 marta). */
+async function routeStudyExplain(req: Request, uid: string) {
+  const body = await req.json();
+  const { data: row } = await db.from("study_lessons").select("id,topic,level,data,progress").eq("id", body.lesson_id).eq("user_id", uid).single();
+  if (!row) return json({ error: "Dars topilmadi" }, 404);
+  const used = Number(row.progress?.explains ?? 0);
+  if (used >= 30) return json({ error: "Bu dars uchun qayta tushuntirish chegarasi tugadi." }, 429);
+  const st = row.data.steps?.[Number(body.step) || 0];
+  if (!st) return json({ error: "Qadam topilmadi" }, 400);
+  const q = String(body.question ?? "").slice(0, 500);
+  const r = await completeChain(await chain("fast"), [
+    { role: "system", content: `Siz sabrli o'qituvchisiz. Daraja: ${LEVELS[row.level] ?? LEVELS["5-9"]}. O'zbek (lotin) tilida, boshqacha yo'l bilan, soddaroq tushuntiring: o'xshatish (analogiya) va bitta yangi misol keltiring. 60-120 so'z. Kirish so'zlarisiz.` },
+    { role: "user", content: `Mavzu: ${row.topic}\nQadam: ${st.title}\nAvvalgi tushuntirish: ${String(st.explain ?? "").slice(0, 1500)}${q ? "\nO'quvchi savoli: " + q : ""}` },
+  ], { max_tokens: 900, temperature: 0.6, timeout: 40_000 }, uid, "study");
+  await db.from("study_lessons").update({ progress: { ...(row.progress ?? {}), explains: used + 1 } }).eq("id", row.id);
+  return json({ text: r.content });
+}
+
 // ---------------------------------------------------------------- Motion render serveri (Remotion · Blender · Python)
 // Ssenariy limiti motion-script bosqichida yechilgan; bu yerda faqat navbat va texnik cheklov.
 async function renderServer() {
@@ -902,7 +975,7 @@ async function routeHealth() {
   const s = await settings();
   const seen = new Set<string>();
   const checks: Promise<any>[] = [];
-  for (const name of ["afeks-2.5", "afeks-3.1-pro", "afeks-3.5-pro", "fast"]) {
+  for (const name of [...Object.keys(MODEL_NAMES), "fast"]) {
     for (const st of (s.models?.[name] ?? []) as Step[]) {
       const id = st.provider + ":" + st.model;
       if (seen.has(id) || !OPENAI_COMPAT[st.provider]) continue;
@@ -1018,6 +1091,7 @@ Deno.serve(async (req) => {
         }
         return json(res);
       }
+      if (route === "study-test") return await routeStudy(req, adm!.id);
       if (route === "image-test") {
         const b = await req.json();
         const out: unknown[] = [];
@@ -1051,6 +1125,8 @@ Deno.serve(async (req) => {
       case "slides-stream": return await routeSlidesStream(req, user.id);
       case "motion-script": return await routeMotionScript(req, user.id);
       case "video-plan": return await routeVideoPlan(req, user.id);
+      case "study": return await routeStudy(req, user.id);
+      case "study-explain": return await routeStudyExplain(req, user.id);
       case "render-health": return await routeRenderHealth();
       case "render-start": return await routeRenderStart(req, user.id);
       case "render-status": return await routeRenderStatus(req, user.id);

@@ -1,6 +1,6 @@
 // Chat (Claude uslubida): fikrlash jarayoni, veb-qidiruv manbalari, ovozli suhbat
 import { h, icon, starLogo, drawMark, PLAN_RANK, planOf, state, sb, go, toast, md, api, apiStream, speech, Recorder, transcribe, displayName, saveSettings, canUse } from "./core.js";
-import { shell, CAPS, MODELS, loadChats, renderSidebar, needCredits, upgradeModal } from "./shell.js";
+import { shell, CAPS, MODELS, MODELS_SORTED, loadChats, renderSidebar, needCredits, upgradeModal } from "./shell.js";
 import { maybeAd } from "./notify.js";
 
 let ctrl = null;
@@ -16,7 +16,7 @@ function modelButton() {
     const r = e.currentTarget.getBoundingClientRect();
     const up = r.top > window.innerHeight / 2;
     const menu = h("div", { class: "menu", role: "menu", style: up ? { bottom: window.innerHeight - r.top + 6 + "px", right: Math.max(8, window.innerWidth - r.right) + "px" } : { top: r.bottom + 6 + "px", right: Math.max(8, window.innerWidth - r.right) + "px" } },
-      MODELS.map((m) => {
+      MODELS_SORTED().map((m) => {
         const ok = canUse(m.plan);
         const locked = (PLAN_RANK[planOf()] ?? 0) < (PLAN_RANK[m.plan] ?? 0);
         return h("button", { type: "button", role: "menuitem", class: locked ? "locked" : "", onclick: async () => {

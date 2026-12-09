@@ -40,7 +40,7 @@ route(/^\/slides(?:\/([\w-]+))?$/, authed((id) => slidesStudio(id)));
 route(/^\/assignments(?:\/([\w-]+))?$/, authed((id) => assignmentsView(id)));
 route(/^\/settings(?:\/([\w-]+))?$/, authed((t) => settingsView(t ?? "general")));
 route(/^\/admin(?:\/(\w+))?$/, () => go("/app"));
-route(/^\/study$/, authed(() => studyView()));
+route(/^\/study(?:\/([\w-]+))?$/, authed((id) => studyView(id)));
 
 async function onSession(session) {
   state.session = session;

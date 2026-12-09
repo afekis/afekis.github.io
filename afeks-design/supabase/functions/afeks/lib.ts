@@ -73,9 +73,19 @@ export async function cost(name: string): Promise<number> {
   return Number(s.costs?.[name] ?? 0);
 }
 
-export const MODEL_NAMES: Record<string, string> = { "afeks-2.5": "AFEKS 2.5", "afeks-3.1-pro": "AFEKS 3.1 Pro", "afeks-3.5-pro": "AFEKS 3.5 Pro" };
+export const MODEL_NAMES: Record<string, string> = {
+  "afeks-2.5": "AFEKS 2.5", "afeks-2.5-flash": "AFEKS 2.5 Flash", "afeks-kod": "AFEKS Kod", "afeks-tarjimon": "AFEKS Tarjimon",
+  "afeks-3.1-pro": "AFEKS 3.1 Pro", "afeks-fikr": "AFEKS Fikr", "afeks-3.5-pro": "AFEKS 3.5 Pro",
+};
 const PLAN_RANK: Record<string, number> = { free: 0, pro: 1, ultra: 2, business: 2 };
-const MODEL_MIN: Record<string, number> = { "afeks-2.5": 0, "afeks-3.1-pro": 1, "afeks-3.5-pro": 2 };
+export const MODEL_MIN: Record<string, number> = { "afeks-2.5": 0, "afeks-2.5-flash": 0, "afeks-kod": 0, "afeks-tarjimon": 0, "afeks-3.1-pro": 1, "afeks-fikr": 1, "afeks-3.5-pro": 2 };
+/** Har model o'z vazifasiga moslangan qo'shimcha ko'rsatma */
+export const MODEL_ROLE: Record<string, string> = {
+  "afeks-2.5-flash": "You are the fastest AFEKS model: answer in as few words as fully answer the question; no long intros.",
+  "afeks-kod": "You are a senior software engineer. Give working, complete code in fenced blocks with the language tag, then a short explanation of how to run it. Point out bugs and security issues you notice. Prefer standard libraries; mention exact versions when they matter.",
+  "afeks-tarjimon": "You are a professional translator and editor (Uzbek Latin/Cyrillic, Russian, English, Chinese, Turkish, Korean). If the user gives text without saying the target language: translate Uzbek→English, anything else→Uzbek (Latin). Keep meaning, tone and formatting; give one best translation, then at most 2 short notes on tricky words. Convert between Uzbek Latin and Cyrillic when asked.",
+  "afeks-fikr": "You are a careful reasoning model. For math, logic, science and planning: think step by step, check each step, show the key steps briefly in the answer and give a clearly marked final answer. If the problem is ambiguous, state your assumption.",
+};
 export function modelAllowed(model: string, plan: string, role: string) {
   if (role === "admin") return true;
   return (PLAN_RANK[plan] ?? 0) >= (MODEL_MIN[model] ?? 0);

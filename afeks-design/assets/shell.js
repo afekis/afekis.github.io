@@ -16,7 +16,13 @@ export const MODELS = [
   { id: "afeks-2.5", name: "AFEKS 2.5", d: "Kundalik ishlar uchun tezkor model", plan: "free" },
   { id: "afeks-3.1-pro", name: "AFEKS 3.1 Pro", d: "Chuqurroq fikrlaydi, murakkab vazifalar", plan: "pro" },
   { id: "afeks-3.5-pro", name: "AFEKS 3.5 Pro", d: "Eng kuchli: avval reja, keyin javob", plan: "ultra" },
+  { id: "afeks-2.5-flash", name: "AFEKS 2.5 Flash", d: "Eng tez: qisqa savol-javoblar uchun", plan: "free" },
+  { id: "afeks-kod", name: "AFEKS Kod", d: "Dasturlash: to‘liq kod va xatolarni topish", plan: "free" },
+  { id: "afeks-tarjimon", name: "AFEKS Tarjimon", d: "Tarjima va tahrir: o‘zbek, rus, ingliz, xitoy…", plan: "free" },
+  { id: "afeks-fikr", name: "AFEKS Fikr", d: "Matematika va mantiq: qadamma-qadam yechim", plan: "pro" },
 ];
+/** Tanlash ro'yxatida tarif bo'yicha tartib */
+export const MODELS_SORTED = () => [...MODELS].sort((a, b) => ({ free: 0, pro: 1, ultra: 2 }[a.plan] - { free: 0, pro: 1, ultra: 2 }[b.plan]));
 
 export async function loadChats() {
   if (!state.user) return [];
@@ -56,7 +62,7 @@ function sidebar(active) {
       navItem("/video", "video", "Video", active === "video"),
       navItem("/slides", "slides", "Prezentatsiya", active === "slides"),
       navItem("/assignments", "book", "Assignmentlar", active === "assign"),
-      h("a", { class: "nav-item" + (active === "study" ? " on" : ""), href: "#/study" }, icon("star"), h("span", { class: "t" }, "Study"), h("span", { class: "soon" }, "tez orada"))),
+      h("a", { class: "nav-item" + (active === "study" ? " on" : ""), href: "#/study" }, icon("star"), h("span", { class: "t" }, "Study"))),
     chatList,
     h("div", { class: "side-foot" },
       plan === "free" ? h("a", { class: "upgrade", href: "#/settings/billing" }, icon("bolt"), h("span", {}, h("b", {}, "Pro’ga o‘tish"), h("small", {}, "Kuchliroq modellar va ko‘proq limit"))) : null,
