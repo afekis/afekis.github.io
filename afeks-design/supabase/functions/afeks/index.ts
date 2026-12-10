@@ -754,7 +754,7 @@ async function routeIntake(req: Request, uid: string) {
   const mode = b.mode === "slides" ? "slides" : "study";
   const known = JSON.stringify(b.known ?? {}).slice(0, 600);
   const task = mode === "study"
-    ? `O'quvchi "${topic}" mavzusini o'rganmoqchi. Shaxsiy dars tuzishdan oldin unga 2-4 ta QISQA savol bering — faqat shu mavzu uchun muhim bo'lganlarini. Masalan imtihon (SAT, IELTS, DTM, milliy sertifikat...) bo'lsa: qachon topshirmoqchi, hozirgi bali/darajasi, qaysi bo'lim qiyin, maqsad bali. Maktab mavzusi bo'lsa: nimani allaqachon biladi, nima qiyin, nima uchun kerak (nazorat, olimpiada, qiziqish). Dasturlash/til bo'lsa: hozirgi darajasi va nimaga qo'llamoqchi.`
+    ? `O'quvchi "${topic}" mavzusini o'rganmoqchi. Shaxsiy dars tuzishdan oldin unga 2-4 ta QISQA savol bering — faqat shu mavzu uchun muhim bo'lganlarini. Mavzu imtihon bo'lsa (SAT, IELTS, CEFR, DTM, milliy sertifikat, olimpiada...) — AYNAN shu 4 ta savol shu tartibda: 1) qachon topshirmoqchisiz (muddat), 2) hozirgi balingiz/darajangiz (variantlar ichida "Hali sinab ko'rmaganman" ham bo'lsin), 3) qaysi bo'lim qiyin, 4) maqsad balingiz. Maktab mavzusi bo'lsa: nimani allaqachon biladi, nima qiyin, nima uchun kerak (nazorat, olimpiada, qiziqish). Dasturlash/til bo'lsa: hozirgi darajasi va nimaga qo'llamoqchi.`
     : `Foydalanuvchi "${topic}" mavzusida prezentatsiya yaratmoqchi. Yaratishdan oldin 2-4 ta QISQA savol bering — faqat natijani sezilarli yaxshilaydiganlarini: kim uchun (auditoriya), qayerda/nima maqsadda (dars, himoya, investor, konferensiya), nimaga urg'u berish kerak, kerakli bo'limlar yoki misollar (masalan o'z kompaniyasi, mintaqa, davr).`;
   try {
     const r = await completeJson([...(await chain("afeks-2.5")), ...(await chain("fast"))], [
