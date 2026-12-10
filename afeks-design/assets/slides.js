@@ -1,4 +1,5 @@
 // Prezentatsiya — Gamma uslubida: ko'z oldida quriladi, 40 shablon, tahrir, ulashish, taqdimot, motion video
+import { askIntake } from "./intake.js";
 import { h, $, icon, state, sb, toast, api, apiStream, speech, ago, modal, logo, CONFIG, canUse } from "./core.js";
 import { shell, needCredits, MODELS } from "./shell.js";
 import { TEMPLATES, tplById, tplBackground, loadTemplateFonts } from "./templates.js";
@@ -83,6 +84,9 @@ export async function slidesStudio(deckId) {
   const toggle = (key, label, hint) => h("label", { class: "tool-toggle" + (opts[key] ? " on" : ""), title: hint, onclick: (e) => { e.preventDefault(); opts[key] = !opts[key]; e.currentTarget.classList.toggle("on", opts[key]); updCost(); } }, h("span", {}, label));
   const go = async () => {
     if (!topic.value.trim()) return topic.focus();
+    const intake = await askIntake("slides", topic.value.trim(), { slaydlar: opts.count, til: opts.language, auditoriya: opts.audience || undefined });
+    if (intake === null) return;
+    opts.intake = intake;
     const deck = { title: "", subtitle: "", template: opts.template, slides: [], topic: topic.value.trim(), images: opts.images, imageSource: opts.imageSource };
     wrap.innerHTML = "";
     await build(wrap, deck, opts);
@@ -160,7 +164,7 @@ async function build(wrap, deck, opts) {
     toast("Prezentatsiya tayyor!");
   };
   try {
-    await apiStream("slides-stream", { topic: deck.topic, count: opts.count, language: opts.language, model: opts.model, web: opts.web, rare: opts.rare, audience: opts.audience, style: tplById(deck.template).photo }, (ev) => {
+    await apiStream("slides-stream", { topic: deck.topic, count: opts.count, language: opts.language, model: opts.model, web: opts.web, rare: opts.rare, audience: opts.audience, intake: opts.intake ?? "", style: tplById(deck.template).photo }, (ev) => {
       if (ev.t === "status") setStatus(ev.v);
       else if (ev.t === "sources") deck.sources = ev.sources;
       else if (ev.t === "deck") { deck.title = ev.title ?? deck.topic; deck.subtitle = ev.subtitle ?? ""; head.querySelector(".deck-h").textContent = deck.title; }

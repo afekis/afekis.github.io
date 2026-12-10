@@ -1,4 +1,5 @@
 // AFEKS Study — shaxsiy mustaqil o'quv tizimi (5 bosqich): manbali maqola → Remotion video dars → AI kurator → test → natijalar tahlili.
+import { askIntake } from "./intake.js";
 import { h, icon, state, sb, toast, api, md, go, ago, myUsage, usageOf } from "./core.js";
 import { shell, needCredits } from "./shell.js";
 import { narrationTrack } from "./motion.js";
@@ -52,11 +53,13 @@ export async function studyView(id) {
   const start = h("button", { class: "btn primary lg", type: "button", onclick: async () => {
     if (f.topic.trim().length < 3) { topic.focus(); return toast("Mavzuni yozing."); }
     start.disabled = true;
+    const intake = await askIntake("study", f.topic.trim(), { daraja: f.level, vaqt_daqiqa: f.minutes, maqsad: f.goal, uslub: f.style });
+    if (intake === null) { start.disabled = false; return; }
     const msgs = ["Mavzu bo‘yicha ishonchli manbalar qidirilmoqda…", "Topilgan sahifalar o‘qilmoqda va tekshirilmoqda…", "Faqat tasdiqlangan manbalarga tayangan maqola yozilmoqda…", "Havolalar qo‘yilmoqda…"];
     let k = 0; stat.textContent = msgs[0];
     const tick = setInterval(() => (stat.textContent = msgs[Math.min(++k, msgs.length - 1)]), 12000);
     try {
-      const r = await api("study", { topic: f.topic.trim(), level: f.level, style: f.style, goal: f.goal, minutes: Number(f.minutes), notes: f.notes, idem: crypto.randomUUID() });
+      const r = await api("study", { topic: f.topic.trim(), level: f.level, style: f.style, goal: f.goal, minutes: Number(f.minutes), notes: f.notes, intake, idem: crypto.randomUUID() });
       go(`/study/${r.id}`);
     } catch (e) { fail(e, stat); }
     finally { clearInterval(tick); start.disabled = false; }

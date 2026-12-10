@@ -384,6 +384,7 @@ Qoidalar: til — ${body.language ?? "o'zbek (lotin)"}. Birinchi slayd layout=co
 image_prompt aniq bo'lsin: obyektlar, soni, joy/davr, uslub; formula, raqam va yozuvlarni rasmga yozdirmang.
 ${body.rare ? "Kam ma'lum, hayratlanarli, ko'pchilik eshitmagan faktlarni qo'shing — lekin faqat quyidagi manbalarda yoki ishonchli bilimda bor faktlarni; to'qimang." : "Raqam va faktlarni to'qimang; aniq bo'lmasa umumiy yozing."}
 ${body.audience ? "Auditoriya: " + String(body.audience).slice(0, 200) : ""}
+${body.intake ? "Foydalanuvchining aniqlashtiruvchi javoblari (maqsad, auditoriya, qayerda taqdim etadi, nimaga urg'u berish kerak) — tuzilma, ohang va misollarni AYNAN shunga moslang:\n" + String(body.intake).slice(0, 1500) : ""}
 ${facts ? "\nManbalar (faktlar shu yerdan olinsin):\n" + facts : ""}`;
     let buf = "", n = 0;
     const flush = (line: string) => {
@@ -741,10 +742,33 @@ const STYLES: Record<string, string> = {
   dostona: "Do'stona ustoz: iliq va rag'batlantiruvchi; xatoni yumshoq, lekin aniq tuzatadi; o'quvchining harakatini qadrlaydi.",
   amaliy: "Amaliy ustoz: har bir fikrni hayotiy misol, mashq va real vazifa orqali tushuntiradi; nazariyani minimal, amaliyotni maksimal qiladi.",
 };
-const studyCtx = (d: any) => `Daraja: ${LEVELS[d.level] ?? LEVELS["5-9"]}. Uslub: ${STYLES[d.style] ?? STYLES.dostona} Maqsad: ${d.goal || "mavzuni yaxshi o'zlashtirish"}. Vaqt: ${d.minutes} daqiqa. Til: o'zbek (lotin), ravon adabiy til, kalka iboralarsiz.`;
+const studyCtx = (d: any) => `Daraja: ${LEVELS[d.level] ?? LEVELS["5-9"]}. Uslub: ${STYLES[d.style] ?? STYLES.dostona} Maqsad: ${d.goal || "mavzuni yaxshi o'zlashtirish"}. Vaqt: ${d.minutes} daqiqa. Til: o'zbek (lotin), ravon adabiy til, kalka iboralarsiz.${d.intake ? `\nO'QUVCHI HAQIDA (boshlashdan oldin bergan javoblari — darsni, misollarni, test qiyinligini va tavsiyalarni AYNAN shunga moslang; muddat bo'lsa, rejani shu muddatga qarab tuzing):\n${d.intake}` : ""}`;
 const ownLesson = async (id: unknown, uid: string) => (await db.from("study_lessons").select("*").eq("id", String(id ?? "")).eq("user_id", uid).single()).data;
 
 /** 1-bosqich: ishonchli manbalarni topib o'qiydi va faqat ularga tayangan maqola yozadi. */
+/** Boshlashdan oldin mavzuga qarab 2-4 ta aniqlashtiruvchi savol (Study va prezentatsiya). Limitdan yechilmaydi. */
+async function routeIntake(req: Request, uid: string) {
+  const b = await req.json();
+  const topic = String(b.topic ?? "").trim().slice(0, 400);
+  if (topic.length < 2) return json({ questions: [] });
+  const mode = b.mode === "slides" ? "slides" : "study";
+  const known = JSON.stringify(b.known ?? {}).slice(0, 600);
+  const task = mode === "study"
+    ? `O'quvchi "${topic}" mavzusini o'rganmoqchi. Shaxsiy dars tuzishdan oldin unga 2-4 ta QISQA savol bering — faqat shu mavzu uchun muhim bo'lganlarini. Masalan imtihon (SAT, IELTS, DTM, milliy sertifikat...) bo'lsa: qachon topshirmoqchi, hozirgi bali/darajasi, qaysi bo'lim qiyin, maqsad bali. Maktab mavzusi bo'lsa: nimani allaqachon biladi, nima qiyin, nima uchun kerak (nazorat, olimpiada, qiziqish). Dasturlash/til bo'lsa: hozirgi darajasi va nimaga qo'llamoqchi.`
+    : `Foydalanuvchi "${topic}" mavzusida prezentatsiya yaratmoqchi. Yaratishdan oldin 2-4 ta QISQA savol bering — faqat natijani sezilarli yaxshilaydiganlarini: kim uchun (auditoriya), qayerda/nima maqsadda (dars, himoya, investor, konferensiya), nimaga urg'u berish kerak, kerakli bo'limlar yoki misollar (masalan o'z kompaniyasi, mintaqa, davr).`;
+  try {
+    const r = await completeJson(await chain("fast"), [
+      { role: "system", content: `${task}
+Allaqachon ma'lum (bularni QAYTA so'ramang): ${known}
+FAQAT JSON: {"questions":[{"id":"q1","q":"savol (o'zbek lotin, 4-12 so'z, sen emas siz)","options":["2-5 ta qisqa tayyor javob varianti"],"placeholder":"o'z javobi uchun misol"}]}
+Savollar mantiqiy ketma-ketlikda bo'lsin (avval umumiy, keyin aniq). Variantlar real va mavzuga xos bo'lsin (masalan SAT uchun "1 oy ichida", "3 oydan keyin"; ball: "1000 dan past", "1000-1200"...).` },
+      { role: "user", content: topic },
+    ], { json: true, max_tokens: 700, temperature: 0.4, timeout: 20_000 }, uid, "intake", (j) => Array.isArray(j.questions) && j.questions.length > 0);
+    const qs = r.json.questions.slice(0, 4).map((x: any, i: number) => ({ id: String(x.id ?? "q" + (i + 1)), q: String(x.q ?? "").slice(0, 160), options: (Array.isArray(x.options) ? x.options : []).slice(0, 5).map((o: unknown) => String(o).slice(0, 60)), placeholder: String(x.placeholder ?? "").slice(0, 80) })).filter((x: any) => x.q);
+    return json({ questions: qs });
+  } catch { return json({ questions: [] }); }
+}
+
 /** Study uchun uzun JSON yozadigan modellar: avval kuchli zanjir, keyin oddiy va tezkor zanjir (takrorlarsiz). */
 async function studySteps(strong: boolean) {
   const seen = new Set<string>(), out: any[] = [];
@@ -763,6 +787,7 @@ async function routeStudy(req: Request, uid: string) {
     goal: String(body.goal ?? "").slice(0, 160), minutes: Math.min(Math.max(Number(body.minutes) || 45, 10), 120),
   } as any;
   const notes = String(body.notes ?? "").slice(0, 6000);
+  d.intake = String(body.intake ?? "").slice(0, 1500);
   const res = await reserve(uid, "study", 1, body.idem ? String(body.idem).slice(0, 80) : null);
   if (!res.ok) return limitErr(res);
   try {
@@ -1498,6 +1523,7 @@ Deno.serve(async (req) => {
         return json({ runtime: { stage: rt.stage, hardware: rt.hardware?.current, error: rt.errorMessage }, health });
       }
       if (route === "study-test") return await routeStudy(req, adm!.id);
+      if (route === "intake-test") return await routeIntake(req, adm!.id);
       if (route === "study-build-test") return await routeStudyBuild(req, adm!.id);
       if (route === "study-rebuild-test") { // qotib qolgan darsni egasi nomidan qayta tuzish (javob mazmuni qaytarilmaydi)
         const b = await req.clone().json();
@@ -1545,6 +1571,7 @@ Deno.serve(async (req) => {
       case "motion-script": return await routeMotionScript(req, user.id);
       case "video-plan": return await routeVideoPlan(req, user.id);
       case "study": return await routeStudy(req, user.id);
+      case "intake": return await routeIntake(req, user.id);
       case "study-explain": return await routeStudyExplain(req, user.id);
       case "study-build": return await routeStudyBuild(req, user.id);
       case "study-broll": return await routeStudyBroll(req, user.id);
