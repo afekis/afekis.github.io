@@ -57,7 +57,7 @@ export const keysOf = (p: { key: string }) => [env(p.key), env(p.key + "_2"), en
 // Yaqinda limitga urilgan provayder/model'ni bir muddat chetlab o'tamiz (javob tezroq chiqadi)
 const COOL = new Map<string, number>();
 export function coolDown(key: string, err: string) {
-  const ms = /\b402\b|payment|billing|subscription|balance/i.test(err) ? 15 * 60_000 : /\b429\b|rate|quota|high demand|\b503\b/i.test(err) ? 60_000 : 0;
+  const ms = /\b402\b|payment|billing|subscription|balance|Tunnel Unavailable|\b530\b|kvota tugagan/i.test(err) ? 15 * 60_000 : /\b429\b|rate|quota|high demand|\b503\b|navbati band/i.test(err) ? 60_000 : 0;
   if (ms) COOL.set(key, Date.now() + ms);
 }
 export const isCool = (key: string) => (COOL.get(key) ?? 0) > Date.now();

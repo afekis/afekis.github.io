@@ -66,6 +66,7 @@ function motionTab(root) {
   const topic = h("textarea", { class: "gamma-input", rows: "2", placeholder: "Video nima haqida? Masalan: yangi qahvaxona ochilishi uchun 30 soniyalik Reels" });
   topic.value = sessionStorage.getItem("afeks-video-topic") ?? "";
   sessionStorage.removeItem("afeks-video-topic");
+  if (sessionStorage.getItem("afeks-motion-mode") === "text") { opts.mode = "text"; sessionStorage.removeItem("afeks-motion-mode"); }
   const work = h("div", {});
   const btn = h("button", { class: "btn primary", type: "submit" }, icon("bolt"), "Ssenariy yozish");
   const lim = h("small", { class: "muted" });
@@ -126,10 +127,10 @@ function storyboard(root, script, opts) {
   const theme = { bg: script.theme?.bg ?? "#0B0F0D", fg: script.theme?.fg ?? "#FFFFFF", accent: script.theme?.accent ?? "#2BD563", font: "Lexend" };
   const asp = opts.aspect.replace(":", "/");
   const grid = h("div", { class: "story-grid" + (opts.aspect === "9:16" ? " tall" : "") });
-  let pending = 0;
+  let pending = 0, imgDown = false;
   const renderBtn = h("button", { class: "btn primary lg", type: "button", disabled: true }, icon("play"), "Videoni yig‘ish");
   const status = h("small", { class: "muted" });
-  const upd = () => { renderBtn.disabled = pending > 0; status.textContent = pending ? `Rasmlar chizilmoqda… (${pending} qoldi)` : "Hammasi tayyor — matnlarni tahrirlashingiz mumkin, keyin “Videoni yig‘ish” ni bosing."; };
+  const upd = () => { renderBtn.disabled = pending > 0; status.textContent = pending ? `Rasmlar chizilmoqda… (${pending} qoldi)` : imgDown ? "Rasm xizmatlari hozir band — rasmi yo‘q sahnalar matnli animatsiya bilan chiqadi. Xohlasangiz o‘z rasmingizni yuklang, keyin “Videoni yig‘ish” ni bosing." : "Hammasi tayyor — matnlarni tahrirlashingiz mumkin, keyin “Videoni yig‘ish” ni bosing."; };
 
   const fetchImg = async (s, card) => {
     pending++; upd();
@@ -138,7 +139,15 @@ function storyboard(root, script, opts) {
       const d = await api("scene-image", { prompt: `${s.image_prompt || s.title}, ${opts.style}, cinematic, no text`, aspect: opts.aspect });
       s.image = d.url;
       const im = card.querySelector(".sc-img"); im.style.backgroundImage = `url("${d.url}")`; im.classList.remove("loading");
-    } catch (e) { needCredits(e); card.querySelector(".sc-img").classList.remove("loading"); }
+    } catch (e) {
+      card.querySelector(".sc-img").classList.remove("loading");
+      card.querySelector(".sc-img").classList.add("noimg");
+      if (["limit_h6", "limit_d7", "plan"].includes(e.code)) needCredits(e);
+      else if (!imgDown) {
+        imgDown = true;
+        queue.length = 0; // qolgan rasmlarni kutmaymiz
+      }
+    }
     finally { pending--; upd(); }
   };
   const field = (s, k, tag = "input") => {
@@ -268,15 +277,25 @@ function storyboard(root, script, opts) {
 const MAXV = { free: 10, pro: 30, ultra: 60 };
 const JOBKEY = "afeks-video-job";
 
+const withTimeout = (p, ms, msg) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error(msg)), ms))]);
 async function lastFrame(url) {
-  const v = h("video", { crossOrigin: "anonymous", muted: true, playsInline: true, preload: "auto" });
-  v.src = url;
-  await new Promise((res, rej) => { v.onloadedmetadata = res; v.onerror = () => rej(new Error("klip yuklanmadi")); });
-  v.currentTime = Math.max(0, v.duration - 0.06);
-  await new Promise((res) => (v.onseeked = res));
+  const v = document.createElement("video");
+  v.crossOrigin = "anonymous"; v.muted = true; v.playsInline = true; v.preload = "auto";
+  v.style.cssText = "position:fixed;width:2px;height:2px;opacity:0;pointer-events:none;left:-10px;top:-10px";
+  document.body.append(v);
+  try {
+    v.src = url;
+    v.load();
+    await withTimeout(new Promise((res, rej) => { v.onloadeddata = res; v.onerror = () => rej(new Error("klip yuklanmadi")); }), 20000, "klip yuklanmadi");
+    await withTimeout(new Promise((res) => { v.onseeked = res; v.currentTime = Math.max(0, (v.duration || 5) - 0.08); }), 15000, "kadrga o‘tib bo‘lmadi");
+    return await frameToUrl(v);
+  } finally { v.remove(); }
+}
+async function frameToUrl(v) {
   const c = h("canvas", { width: v.videoWidth, height: v.videoHeight });
   c.getContext("2d").drawImage(v, 0, 0);
   const blob = await new Promise((res) => c.toBlob(res, "image/jpeg", 0.92));
+  if (!blob) throw new Error("kadr olinmadi");
   const path = `${state.user.id}/video_frames/${Date.now()}.jpg`;
   const { error } = await sb.storage.from("media").upload(path, blob, { contentType: "image/jpeg" });
   if (error) throw new Error("Kadr saqlanmadi: " + error.message);
@@ -407,7 +426,11 @@ async function runJob(out, jobId, gal) {
     c.st.className = "badge acc"; c.st.textContent = "yaratilmoqda…"; c.retry.classList.add("hidden");
     c.media.replaceChildren(h("div", { class: "spinner" }));
     let image = null;
-    if (i > 0) { const prev = shots[i - 1]; if (!prev.url) throw new Error("Oldingi kadr tayyor emas"); stage.textContent = `Kadr ${i + 1}: oldingi kadrning oxirgi tasviri olinmoqda…`; image = await lastFrame(prev.url); }
+    if (i > 0 && shots[i - 1].url) {
+      stage.textContent = `Kadr ${i + 1}: oldingi kadrning oxirgi tasviri olinmoqda…`;
+      // Olinmasa ham to'xtamaymiz: server boshlang'ich kadrni o'zi chizadi yoki matndan video qiladi
+      try { image = await lastFrame(shots[i - 1].url); } catch (e) { console.warn("lastFrame", e); image = null; }
+    }
     stage.textContent = `Kadr ${i + 1}/${shots.length} yaratilmoqda (GPU navbati, ~1 daqiqa)…`;
     try {
       let d = await api("video-shot", { job_id: jobId, shot: i, image_url: image, prompt: shots[i].prompt });
@@ -428,6 +451,16 @@ async function runJob(out, jobId, gal) {
       c.retry.classList.remove("hidden");
       c.retry.onclick = () => run(i);
       stage.textContent = `Kadr ${i + 1} yaratilmadi: ${e.message}`;
+      if (/kvota|GPU|band|402|429|503/i.test(e.message)) {
+        stage.append(h("div", { class: "retry-box" },
+          h("span", { class: "muted" }, "Bepul GPU kvotasi kun davomida tiklanadi. Hozir esa shu mavzuda GPU talab qilmaydigan motion video yasash mumkin:"),
+          h("button", { class: "btn", type: "button", onclick: () => {
+            sessionStorage.setItem("afeks-video-topic", plan.title ?? shots.map((x) => x.prompt).join(" ").slice(0, 300));
+            sessionStorage.setItem("afeks-video-tab", "motion");
+            sessionStorage.setItem("afeks-motion-mode", "text");
+            location.reload();
+          } }, icon("bolt"), "Motion video bilan davom etish")));
+      }
       return false;
     }
   };

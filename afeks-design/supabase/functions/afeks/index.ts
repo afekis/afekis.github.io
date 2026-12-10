@@ -2,7 +2,7 @@
 // Barcha API kalitlar Supabase Secrets / Vault'da. Kodda hech qanday kalit yo'q.
 import {
   db, env, loadSecrets, json, CORS, settings, chain, cost, getUser, profile, reserve, settle, release, limitStatus, type Reservation, logGen,
-  withTimeout, errText, uploadMedia, b64ToBytes, bytesToB64, MODEL_NAMES, MODEL_MIN, MODEL_ROLE, modelAllowed, normModel, OPENAI_COMPAT, baseOf, hasKey, type Step,
+  withTimeout, errText, uploadMedia, b64ToBytes, bytesToB64, MODEL_NAMES, MODEL_MIN, MODEL_ROLE, modelAllowed, normModel, OPENAI_COMPAT, baseOf, hasKey, coolDown, isCool, type Step,
 } from "./lib.ts";
 import { completeChain, completeOnce, streamChain, parseJsonLoose, type Msg } from "./llm.ts";
 import { webResearch, verifiedResearch, wikiSearch, type Source, type ResearchResult } from "./search.ts";
@@ -174,6 +174,8 @@ async function makeImage(uid: string | null, prompt: string, aspect: string, kin
   const s = await settings();
   const errs: string[] = [];
   for (const step of only ?? await chain("image")) {
+    const ck = `img:${step.provider}|${step.model}`;
+    if (!only && isCool(ck)) { errs.push(`${step.provider}: vaqtincha band (kvota)`); continue; }
     const t0 = Date.now();
     const t = withTimeout(70_000);
     try {
@@ -240,6 +242,7 @@ async function makeImage(uid: string | null, prompt: string, aspect: string, kin
       return { url, provider: step.provider, model: step.model, id };
     } catch (e) {
       errs.push(`${step.provider}: ${errText(e).slice(0, 160)}`);
+      coolDown(ck, errText(e));
       await logGen({ user_id: uid, kind, provider: step.provider, model: step.model, status: "error", prompt, error: errText(e), duration_ms: Date.now() - t0 });
     } finally { t.done(); }
   }
@@ -472,7 +475,10 @@ async function generateClip(uid: string, o: { prompt: string; image_url?: string
   const duration = Math.min(Math.max(o.duration, 1), 8);
   const prompt = o.prompt;
   const errors: string[] = [];
+  const vErrs: string[] = [];
   for (const step of await chain("video")) {
+    const vk = `vid:${step.provider}|${step.model}`;
+    if (!o.remote_id && isCool(vk)) { vErrs.push(`${step.provider}: vaqtincha band`); continue; }
     const t0 = Date.now();
     const t = withTimeout(135_000);
     try {
@@ -562,11 +568,14 @@ async function generateClip(uid: string, o: { prompt: string; image_url?: string
       return { url, seconds: secs, provider: step.provider };
     } catch (e) {
       if ((e as any).pending) throw e;
+      coolDown(vk, errText(e));
       errors.push(`${step.provider}: ${errText(e).slice(0, 120)}`);
       await logGen({ user_id: uid, kind: "video_shot", provider: step.provider, model: step.model.split("|")[0], status: "error", prompt, error: errText(e), duration_ms: Date.now() - t0 });
     } finally { t.done(); }
   }
-  throw new Error(errors.join(" · ") || "video provayderi yo'q");
+  const all = [...errors, ...vErrs];
+  const quota = all.length > 0 && all.every((x) => /402|429|503|530|quota|kvota|band|balance|Tunnel/i.test(x));
+  throw Object.assign(new Error(quota ? "Bugungi bepul GPU kvotasi tugagan (AI video xizmatlari band). Kvota kun davomida tiklanadi — hozircha motion video yasashingiz mumkin." : all.join(" · ") || "video provayderi yo'q"), { detail: all, code: quota ? "provider_quota" : "provider_error" });
 }
 
 const VIDEO_MAX: Record<string, number> = { free: 10, pro: 30, ultra: 60 };
@@ -729,7 +738,7 @@ async function routeStudyBuild(req: Request, uid: string) {
   const d = row.data;
   if (d.video && d.curator && d.test) return json({ data: d });
   const secs = Math.min(120, Math.max(60, Math.round(d.minutes * 2)));
-  const art = [d.article.title, d.article.intro, ...d.article.sections.map((x: any) => `## ${x.heading}\n${x.body}`), "Formulalar: " + JSON.stringify(d.article.formulas ?? []), "Misollar: " + (d.article.examples ?? []).join(" | ")].join("\n\n").slice(0, 9000);
+  const art = [d.article.title, d.article.intro, ...d.article.sections.map((x: any) => `## ${x.heading}\n${x.body}`), "Formulalar: " + JSON.stringify(d.article.formulas ?? []), "Misollar: " + (d.article.examples ?? []).join(" | ")].join("\n\n").slice(0, 6500);
   const r = await completeChain(await chain("afeks-3.1-pro"), [
     { role: "system", content: `Siz o'quv video rejissyori va metodistsiz. ${studyCtx(d)}
 Quyidagi maqola asosida FAQAT JSON qaytaring:

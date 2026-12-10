@@ -196,7 +196,7 @@ export async function renderMotion({ scenes, theme = {}, aspect = "16:9", withVo
   };
 
   const drawScene = (i, t) => {
-    if (scenes[i].visual) return drawText(i, t);
+    if (scenes[i].visual || !imgs[i]) return drawText(i, t); // rasm chiqmagan sahna — kinetik matn
     const s = scenes[i], im = imgs[i], d = durs[i];
     const p = Math.min(1, t / d);
     const anim = s.animation ?? ["zoom-in", "pan-left", "zoom-out", "pan-right", "slide-up"][i % 5];

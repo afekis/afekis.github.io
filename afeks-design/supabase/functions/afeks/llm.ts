@@ -4,12 +4,23 @@ import { env, logGen, withTimeout, errText, hasKey, OPENAI_COMPAT, LAST_RESORT, 
 export type Msg = { role: "system" | "user" | "assistant"; content: any };
 type Opts = { max_tokens?: number; temperature?: number; json?: boolean; timeout?: number; extra?: Record<string, unknown> };
 
+/** Groq bepul tarifida so'rov hajmi (prompt + max_tokens) daqiqalik TPM limitiga kiradi — oshib ketsa darhol 429.
+ *  Shuning uchun max_tokens ni promptga qarab kamaytiramiz. */
+const TPM: Record<string, number> = { groq: 7600, cerebras: 60000 };
+export function fitMaxTokens(provider: string, messages: Msg[], want: number) {
+  const cap = TPM[provider];
+  if (!cap) return want;
+  const chars = messages.reduce((a, m) => a + (typeof m.content === "string" ? m.content.length : JSON.stringify(m.content).length), 0);
+  const promptTok = Math.ceil(chars / 3.2) + 50;
+  return Math.max(800, Math.min(want, cap - promptTok));
+}
+
 export async function completeOnce(step: Step, messages: Msg[], opts: Opts = {}) {
   const p = OPENAI_COMPAT[step.provider];
   if (!p) throw new Error("Noma'lum provayder: " + step.provider);
   const t = withTimeout(opts.timeout ?? 60_000);
   try {
-    const body: Record<string, unknown> = { model: step.model, messages, temperature: opts.temperature ?? 0.7, max_tokens: opts.max_tokens ?? 2048, ...(opts.extra ?? {}) };
+    const body: Record<string, unknown> = { model: step.model, messages, temperature: opts.temperature ?? 0.7, max_tokens: fitMaxTokens(step.provider, messages, opts.max_tokens ?? 2048), ...(opts.extra ?? {}) };
     if (opts.json) body.response_format = { type: "json_object" };
     let txt = "", status = 0;
     for (const key of keysOf(p)) {
@@ -76,7 +87,7 @@ export async function* streamChain(steps: Step[], messages: Msg[], opts: { max_t
         r = await fetch(`${baseOf(p)}/chat/completions`, {
           method: "POST", signal: t.signal,
           headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}`, ...(p.headers ?? {}) },
-          body: JSON.stringify({ model: step.model, messages: msgs, stream: true, temperature: opts.temperature ?? 0.7, max_tokens: opts.max_tokens ?? 4096, ...extra }),
+          body: JSON.stringify({ model: step.model, messages: msgs, stream: true, temperature: opts.temperature ?? 0.7, max_tokens: fitMaxTokens(step.provider, msgs, opts.max_tokens ?? 4096), ...extra }),
         });
         if (r.ok || (r.status !== 429 && r.status !== 402)) break;
         const et = await r.text();
