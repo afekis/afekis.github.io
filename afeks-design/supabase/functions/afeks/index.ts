@@ -398,26 +398,49 @@ ${body.audience ? "Auditoriya: " + String(body.audience).slice(0, 200) : ""}
 ${body.intake ? "Foydalanuvchining aniqlashtiruvchi javoblari (maqsad, auditoriya, qayerda taqdim etadi, nimaga urg'u berish kerak) — tuzilma, ohang va misollarni AYNAN shunga moslang:\n" + String(body.intake).slice(0, 1500) : ""}
 ${facts ? "\nManbalar (faktlar shu yerdan olinsin):\n" + facts : ""}`;
     let buf = "", n = 0;
-    const flush = (line: string) => {
-      const l = line.trim().replace(/^```(json)?|```$/g, "").trim();
-      if (!l.startsWith("{")) return;
-      try {
-        const o = JSON.parse(l);
-        if (o.type === "deck") send({ t: "deck", title: o.title, subtitle: o.subtitle, image_query: o.image_query });
-        else if (o.type === "slide" && n < count) send({ t: "slide", i: n++, slide: o });
-      } catch { /* chala qator */ }
+    const titles: string[] = [];
+    const take = (o: any) => {
+      if (o?.type === "deck") send({ t: "deck", title: o.title, subtitle: o.subtitle, image_query: o.image_query });
+      else if ((o?.type === "slide" || o?.layout) && n < count) { titles.push(String(o.title ?? "")); send({ t: "slide", i: n++, slide: { ...o, type: "slide" } }); }
+    };
+    // Matndan to'liq JSON obyektlarni ajratadi (qatorlarga bog'liq emas: model ikkita slaydni bir qatorga yozsa ham yo'qolmaydi)
+    const pump = (final = false) => {
+      let i = 0;
+      while (i < buf.length) {
+        const st = buf.indexOf("{", i);
+        if (st < 0) { buf = ""; return; }
+        let depth = 0, inStr = false, esc = false, end = -1;
+        for (let k = st; k < buf.length; k++) {
+          const c = buf[k];
+          if (inStr) { if (esc) esc = false; else if (c === "\\") esc = true; else if (c === '"') inStr = false; continue; }
+          if (c === '"') inStr = true; else if (c === "{") depth++; else if (c === "}") { depth--; if (depth === 0) { end = k; break; } }
+        }
+        if (end < 0) { buf = buf.slice(st); if (final) { try { take(parseJsonLoose(buf)); } catch { /* chala */ } buf = ""; } return; }
+        try { take(JSON.parse(buf.slice(st, end + 1))); } catch { try { take(parseJsonLoose(buf.slice(st, end + 1))); } catch { /* buzuq obyekt */ } }
+        i = end + 1;
+      }
+      buf = "";
     };
     const slideSteps = ((await chain(useModel === "afeks-2.5" ? "fast" : useModel)) as Step[]).slice().sort((a, b) => (facts ? Number(a.provider === "groq") - Number(b.provider === "groq") : 0));
     for await (const ev of streamChain(slideSteps, [{ role: "system", content: sys }, { role: "user", content: `Mavzu: ${topic}` }], { temperature: 0.7, max_tokens: 9000 }, uid, "slides")) {
-      if (ev.t === "delta") {
-        buf += ev.v;
-        const parts = buf.split("\n");
-        buf = parts.pop() ?? "";
-        for (const p of parts) flush(p);
-      } else if (ev.t === "done") { flush(buf); buf = ""; }
+      if (ev.t === "delta") { buf += ev.v; pump(); }
+      else if (ev.t === "done") pump(true);
       else if (ev.t === "error") { if (!n) { await release(res); await release(webRes); } else { await settle(res); await settle(webRes); } send({ ...ev, stage: "text" }); return; }
     }
-    if (buf) flush(buf);
+    pump(true);
+    // Model kam slayd yozgan bo'lsa — qolganini davom ettirib yozdiramiz (oxirgisi closing bo'lishi uchun)
+    for (let tries = 0; n > 0 && n < count && tries < 2; tries++) {
+      send({ t: "status", v: `Qolgan ${count - n} ta slayd yozilmoqda…` });
+      try {
+        let more = "";
+        for await (const ev of streamChain(slideSteps, [{ role: "system", content: sys }, { role: "user", content: `Mavzu: ${topic}\nAllaqachon yozilgan slaydlar: ${titles.map((t, k) => `${k + 1}. ${t}`).join("; ")}.\nFaqat qolgan ${count - n} ta slaydni (deck qatorisiz) xuddi shu formatda yozing; takrorlamang; oxirgisi layout=closing.` }], { temperature: 0.6, max_tokens: 6000 }, uid, "slides")) {
+          if (ev.t === "delta") { buf += ev.v; more += ev.v; pump(); }
+          else if (ev.t === "error") break;
+        }
+        pump(true);
+        if (!more) break;
+      } catch { break; }
+    }
     if (!n) { await release(res); await release(webRes); send({ t: "error", stage: "text", error: "Matn yozish bosqichida xato: slaydlar tuzilmadi. Limit sarflanmadi — qayta urinib ko‘ring." }); return; }
     await settle(res); await settle(webRes);
     send({ t: "end", count: n, sources: sources.map((s) => ({ title: s.title, url: s.url })) });
