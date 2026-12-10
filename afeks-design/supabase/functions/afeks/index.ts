@@ -6,7 +6,7 @@ import {
 } from "./lib.ts";
 import { completeChain, completeJson, completeOnce, streamChain, parseJsonLoose, type Msg } from "./llm.ts";
 import { webImages } from "./webimages.ts";
-import { webResearch, verifiedResearch, wikiSearch, type Source, type ResearchResult } from "./search.ts";
+import { webResearch, verifiedResearch, wikiSearch, searchStatus, type Source, type ResearchResult } from "./search.ts";
 
 const sse = (gen: (send: (o: unknown) => void) => Promise<void>) => {
   const stream = new ReadableStream({
@@ -1374,6 +1374,7 @@ async function routeHealth() {
       })());
     }
   }
+  checks.push((async () => ({ provider: "qidiruv", model: "taqsimot", ok: true, status: await searchStatus() }))());
   checks.push((async () => { const t0 = Date.now(); try { const r = await webResearch(["Toshkent"], "uz", 2); return { provider: "web", model: "bing+wikipedia", ok: r.length > 0, ms: Date.now() - t0 }; } catch (e) { return { provider: "web", model: "bing+wikipedia", ok: false, error: errText(e) }; } })());
   for (const key of ["colab_url", "clone_url"]) {
     checks.push((async () => {

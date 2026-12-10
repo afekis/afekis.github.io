@@ -1,0 +1,38 @@
+# AFEKS Design uchun SearXNG sozlamasi. Asosiysi: JSON formatini yoqish (aks holda API 403 qaytaradi).
+use_default_settings: true
+
+general:
+  instance_name: "AFEKS Search"
+
+server:
+  # secret_key docker-compose dagi SEARXNG_SECRET orqali beriladi
+  limiter: false          # o'z serverimiz; cheklovni Caddy (kalit) bajaradi
+  image_proxy: false
+  public_instance: false
+
+search:
+  safe_search: 2          # qat'iy filtr (ta'lim platformasi)
+  autocomplete: ""
+  default_lang: "auto"
+  formats:
+    - html
+    - json
+
+ui:
+  default_locale: "en"
+
+engines:
+  - name: google
+    disabled: false
+  - name: bing
+    disabled: false
+  - name: duckduckgo
+    disabled: false
+  - name: wikipedia
+    disabled: false
+  - name: google images
+    disabled: false
+  - name: bing images
+    disabled: false
+  - name: duckduckgo images
+    disabled: false

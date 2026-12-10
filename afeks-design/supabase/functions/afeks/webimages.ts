@@ -2,6 +2,7 @@
 // Openverse (CC litsenziyali, kalitsiz) · Wikimedia Commons (kalitsiz) · Pexels / Unsplash (kalit Vault'da bo'lsa).
 // Har natijada muallif va litsenziya qaytadi — slaydda kichik atributsiya sifatida ko'rsatiladi.
 import { env } from "./lib.ts";
+import { searxSearch } from "./search.ts";
 
 export type WebImage = { url: string; width: number; height: number; title: string; author: string; license: string; source_url: string; provider: string };
 
@@ -52,10 +53,19 @@ async function unsplash(q: string, n: number): Promise<WebImage[]> {
 }
 
 /** Kalit so'zlar bo'yicha yuqori sifatli real rasmlar. Avval kalitli fotobanklar (sifat yuqori), keyin ochiq arxivlar. */
+/** SearXNG rasm qidiruvi (Google/Bing/DuckDuckGo rasmlari bir joyda). Litsenziyasi noma'lum — manba havolasi bilan ko'rsatiladi. */
+async function searx(q: string, n: number): Promise<WebImage[]> {
+  const rows = await searxSearch(q, n * 3, "images");
+  return rows.filter((x: any) => /^https:\/\//.test(x.img_src ?? "") && !/\.svg(\?|$)|\.gif(\?|$)/i.test(x.img_src)).map((x: any) => {
+    const [w, h] = String(x.resolution ?? "").split(/\s*[x×]\s*/).map(Number);
+    return { url: x.img_src, width: w || 1200, height: h || 800, title: strip(x.title), author: strip(x.source ?? (x.url ? new URL(x.url).hostname : "")), license: "manba saytida", source_url: x.url ?? x.img_src, provider: "SearXNG" };
+  }).filter((x: WebImage) => x.width >= 800);
+}
+
 export async function webImages(query: string, n = 6, exclude: string[] = []): Promise<WebImage[]> {
   const q = query.replace(/[^\p{L}\p{N}\s'-]/gu, " ").replace(/\s+/g, " ").trim().slice(0, 90);
   if (!q) return [];
-  const all = await Promise.all([pexels(q, n), unsplash(q, n), commons(q, n), openverse(q, n)].map((p) => p.catch(() => [] as WebImage[])));
+  const all = await Promise.all([pexels(q, n), unsplash(q, n), commons(q, n), openverse(q, n), searx(q, n)].map((p) => p.catch(() => [] as WebImage[])));
   const seen = new Set(exclude);
   const out: WebImage[] = [];
   // provayderlarni aralashtirib, landshaft va katta rasmlarni oldinga
@@ -66,5 +76,5 @@ export async function webImages(query: string, n = 6, exclude: string[] = []): P
 }
 const score = (x: WebImage) => {
   const r = x.width / Math.max(1, x.height);
-  return (r >= 1.2 && r <= 2.1 ? 3 : r > 0.9 ? 1 : 0) + Math.min(3, x.width / 1000) + (x.provider === "Pexels" || x.provider === "Unsplash" ? 2 : 0);
+  return (r >= 1.2 && r <= 2.1 ? 3 : r > 0.9 ? 1 : 0) + Math.min(3, x.width / 1000) + (x.provider === "Pexels" || x.provider === "Unsplash" ? 2 : 0) - (x.provider === "SearXNG" ? 1 : 0); // ochiq litsenziyalilar ustun
 };

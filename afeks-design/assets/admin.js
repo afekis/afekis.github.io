@@ -430,6 +430,7 @@ async function config(b) {
     field("clone_url", "Ovoz klonlash serveri", "Colab F5-TTS: https://…trycloudflare.com"),
     field("colab_url", "Colab GPU server (Wan 2.2 video + FLUX rasm)", "colab/afeks_gpu_server.ipynb bergan https://…trycloudflare.com (kalit: API kalitlarida COLAB_KEY)"),
     field("render_url", "Motion render serveri (Remotion · Blender · Python)", "Colab yoki HF Space: https://…  (kalit: API kalitlarida RENDER_KEY)"),
+    field("searx_url", "SearXNG qidiruv serveri", "https://… (docker: searxng/searxng; settings.yml da formats: json). Ixtiyoriy kalit: API kalitlarida SEARX_KEY"),
     field("google_client_id", "Google Client ID", "…apps.googleusercontent.com (secret kerak emas)"),
     field("mail_from", "Email jo‘natuvchi", "Brevo’da tasdiqlangan email"),
     field("cloudflare_worker_url", "Cloudflare FLUX Worker", "https://….workers.dev")));

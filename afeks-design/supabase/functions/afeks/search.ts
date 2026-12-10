@@ -1,5 +1,5 @@
 // AFEKS Design — internetdan izlanish: Bing + Wikipedia + manba sahifalarini o'qish
-import { env } from "./lib.ts";
+import { env, settings, coolDown, isCool } from "./lib.ts";
 const UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 export type Source = { title: string; url: string; snippet?: string; text?: string };
 
@@ -74,7 +74,7 @@ export async function webResearch(queries: string[], lang = "uz", maxSources = 8
   const seen = new Set<string>();
   const results: Source[] = [];
   const add = (s: Source) => { const k = s.url.replace(/[#?].*$/, "").replace(/\/$/, ""); if (!seen.has(k)) { seen.add(k); results.push(s); } };
-  const bing = await Promise.allSettled(queries.slice(0, 3).map((q) => bingSearch(q, lang, 6)));
+  const bing = await Promise.allSettled(queries.slice(0, 3).map((q) => generalSearch(q, lang, 6)));
   const wiki = await wikiSearch(queries[0], lang, 3).catch(() => []);
   for (const w of wiki) add(w);
   for (const b of bing) if (b.status === "fulfilled") for (const s of b.value) add(s);
@@ -94,12 +94,56 @@ async function braveSearch(q: string, n = 8): Promise<Source[]> {
 }
 async function tavilySearch(q: string, n = 8): Promise<Source[]> {
   const k = env("TAVILY_API_KEY"); if (!k) return [];
-  const r = await fetch("https://api.tavily.com/search", { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${k}` }, body: JSON.stringify({ query: q, max_results: n, search_depth: "advanced", include_raw_content: true }), signal: AbortSignal.timeout(20_000) });
+  const r = await fetch("https://api.tavily.com/search", { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${k}` }, body: JSON.stringify({ query: q, max_results: n, search_depth: "basic", include_raw_content: true }), signal: AbortSignal.timeout(20_000) });
   if (!r.ok) throw new Error("tavily " + r.status);
   const d = await r.json();
   return (d.results ?? []).map((x: any) => ({ title: x.title ?? "", url: x.url, snippet: x.content ?? "", text: String(x.raw_content ?? x.content ?? "").slice(0, 4500) }));
 }
 export const searchApis = () => ({ brave: !!env("BRAVE_API_KEY"), tavily: !!env("TAVILY_API_KEY") });
+
+// ---------------- SearXNG (o'zimizning metaqidiruv serverimiz): app_settings.searx_url, ixtiyoriy kalit SEARX_KEY
+export async function searxBase(): Promise<string> {
+  try { return String((await settings()).searx_url ?? "").trim().replace(/\/$/, ""); } catch { return ""; }
+}
+export async function searxSearch(q: string, n = 8, category: "general" | "images" | "news" = "general", lang = "auto"): Promise<any[]> {
+  const base = await searxBase();
+  if (!base || isCool("search:searx")) return [];
+  const u = `${base}/search?q=${encodeURIComponent(q)}&format=json&categories=${category}&language=${lang}&safesearch=2`;
+  const headers: Record<string, string> = { accept: "application/json", "user-agent": "AFEKS-Design/1.0" };
+  const k = env("SEARX_KEY"); if (k) headers["X-Searx-Key"] = k;
+  try {
+    const r = await fetch(u, { headers, signal: AbortSignal.timeout(9000) });
+    if (!r.ok) throw new Error("searxng " + r.status + (r.status === 403 ? " (settings.yml da formats: json yoqilmagan)" : ""));
+    const d = await r.json();
+    return (d.results ?? []).slice(0, n);
+  } catch (e) { coolDown("search:searx", String(e)); return []; }
+}
+async function searxWeb(q: string, n = 8, lang = "auto"): Promise<Source[]> {
+  return (await searxSearch(q, n, "general", lang)).filter((x) => x.url).map((x) => ({ title: strip(x.title ?? ""), url: x.url, snippet: strip(x.content ?? "") }));
+}
+/** Tavily — kvotasi cheklangan (oyiga ~1000 kredit), shuning uchun faqat tekshirilgan izlanishning eng muhim 2 so'rovida.
+ *  Kvota tugasa (429/432) 15 daqiqa chetlab o'tiladi. */
+async function tavilySafe(q: string, n = 8): Promise<Source[]> {
+  if (!env("TAVILY_API_KEY") || isCool("search:tavily")) return [];
+  try { return await tavilySearch(q, n); } catch (e) { coolDown("search:tavily", String(e).includes("429") || String(e).includes("432") ? "kvota tugagan" : String(e)); return []; }
+}
+/** Vazifa taqsimoti: SearXNG (asosiy, bepul, cheksiz) → Brave → Bing (zaxira). */
+export async function generalSearch(q: string, lang = "uz", n = 8): Promise<Source[]> {
+  const sx = await searxWeb(q, n, lang === "uz" ? "auto" : lang);
+  if (sx.length >= 3) return sx;
+  if (env("BRAVE_API_KEY")) { try { const b = await braveSearch(q, n); if (b.length) return [...sx, ...b]; } catch { /* zaxira */ } }
+  try { return [...sx, ...(await bingSearch(q, lang, n))]; } catch { return sx; }
+}
+/** Qaysi qidiruvchi nimaga javob beradi — tekshiruv sahifasi uchun. */
+export async function searchStatus() {
+  const base = await searxBase();
+  return {
+    tavily: env("TAVILY_API_KEY") ? (isCool("search:tavily") ? "kvota/xato — vaqtincha chetda" : "tayyor (tekshirilgan izlanish: Study, Assignment, prezentatsiya faktlari)") : "kalit yo'q",
+    searxng: base ? (isCool("search:searx") ? "javob bermadi — vaqtincha chetda" : "ulangan (chat qidiruvi, tezkor izlanish, rasmlar)") : "manzil kiritilmagan (admin → Sozlamalar → SearXNG manzili)",
+    brave: env("BRAVE_API_KEY") ? "tayyor" : "kalit yo'q",
+    bing: "zaxira", wikipedia: "doim",
+  };
+}
 
 // ================================================================ Tekshirilgan manbalar (TZ-01, TZ-15, TZ-24)
 const BAD = /porn|xxx|sex|xvideo|hentai|escort|casino|1xbet|mostbet|melbet|bet365|betting|gambl|slots?\b|dating|onlyfans|torrent|crack|keygen|warez|nsfw|adult/i;
@@ -119,11 +163,15 @@ export async function verifiedResearch(opts: { question: string; queries: string
   };
   const wikiPlan = Object.entries(opts.wiki ?? {}).filter(([L, t]) => ["en", "uz", "ru"].includes(L) && String(t ?? "").trim());
   if (!wikiPlan.length) wikiPlan.push(["en", opts.queries.find((q) => /^[\x00-\x7F]+$/.test(q)) ?? opts.queries[0]]);
-  const api = searchApis();
-  const engine = (q: string) => api.tavily ? tavilySearch(q, 8) : api.brave ? braveSearch(q, 8) : bingSearch(q, /site:\S+\.uz|[ʻ‘’]|o'|g'/.test(q) ? "uz" : "en", 8);
+  // Vazifa taqsimoti: eng muhim 2 so'rov — Tavily (sahifa matni bilan), qolganlari — SearXNG/Brave/Bing.
+  const langOf = (q: string) => /site:\S+\.uz|[ʻ‘’]|o'|g'/.test(q) ? "uz" : "en";
+  const engine = async (q: string, i: number) => {
+    const t = i < 2 ? await tavilySafe(q, 8) : [];
+    return t.length >= 3 ? t : [...t, ...(await generalSearch(q, langOf(q), 8))];
+  };
   const direct: Checked[] = (opts.urls ?? []).filter((u) => /^https:\/\/[^\s]+$/.test(u)).slice(0, 5).map((u) => ({ title: u.replace(/^https:\/\/(www\.)?/, "").slice(0, 80), url: u }));
   const [bing, wikis] = await Promise.all([
-    Promise.allSettled(opts.queries.slice(0, 4).map((q) => engine(q))),
+    Promise.allSettled(opts.queries.slice(0, 4).map((q, i) => engine(q, i))),
     Promise.allSettled(wikiPlan.map(([L, t]) => wikiSearch(String(t), L, 3, true))),
   ]);
   for (const w of wikis) if (w.status === "fulfilled") for (const s of w.value) add(s);

@@ -1,0 +1,8 @@
+# Faqat to'g'ri X-Searx-Key bilan kelgan so'rovlarni SearXNG ga o'tkazadi (ochiq internetda begonalar ishlatmasin).
+:8080 {
+	@ok header X-Searx-Key {$SEARX_KEY}
+	handle @ok {
+		reverse_proxy searxng:8080
+	}
+	respond "forbidden" 403
+}
