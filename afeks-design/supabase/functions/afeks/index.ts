@@ -761,7 +761,7 @@ async function routeIntake(req: Request, uid: string) {
       { role: "system", content: `${task}
 Allaqachon ma'lum (bularni QAYTA so'ramang): ${known}
 FAQAT JSON: {"questions":[{"id":"q1","q":"savol (o'zbek lotin, 4-12 so'z, sen emas siz)","options":["2-5 ta qisqa tayyor javob varianti"],"placeholder":"o'z javobi uchun misol"}]}
-Savollar mantiqiy ketma-ketlikda bo'lsin (avval umumiy, keyin aniq). Variantlar real va mavzuga xos bo'lsin (masalan SAT uchun "1 oy ichida", "3 oydan keyin"; ball: "1000 dan past", "1000-1200"...).` },
+Savollar mantiqiy ketma-ketlikda bo'lsin (avval umumiy, keyin aniq). Variantlar FAKTGA TO'G'RI bo'lsin: imtihonning haqiqiy ball shkalasi va bo'limlaridan chiqmang (masalan SAT 400-1600, bo'limlari: Reading and Writing va Math; IELTS 0-9), bir-birini takrorlamasin, kesishmasin. Variantlar real va mavzuga xos bo'lsin (masalan SAT uchun "1 oy ichida", "3 oydan keyin"; ball: "1000 dan past", "1000-1200"...).` },
       { role: "user", content: topic },
     ], { json: true, max_tokens: 700, temperature: 0.4, timeout: 20_000 }, uid, "intake", (j) => Array.isArray(j.questions) && j.questions.length > 0);
     const qs = r.json.questions.slice(0, 4).map((x: any, i: number) => ({ id: String(x.id ?? "q" + (i + 1)), q: String(x.q ?? "").slice(0, 160), options: (Array.isArray(x.options) ? x.options : []).slice(0, 5).map((o: unknown) => String(o).slice(0, 60)), placeholder: String(x.placeholder ?? "").slice(0, 80) })).filter((x: any) => x.q);
