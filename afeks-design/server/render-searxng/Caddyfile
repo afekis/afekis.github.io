@@ -1,0 +1,15 @@
+# Tashqi port ($PORT, Render beradi). Faqat to'g'ri X-Searx-Key bilan kelgan so'rov SearXNG'ga o'tadi.
+{
+	admin off
+	auto_https off
+}
+:{$PORT:10000} {
+	@ok header X-Searx-Key {$SEARX_KEY}
+	handle /healthz {
+		respond "ok" 200
+	}
+	handle @ok {
+		reverse_proxy 127.0.0.1:8081
+	}
+	respond "forbidden" 403
+}
