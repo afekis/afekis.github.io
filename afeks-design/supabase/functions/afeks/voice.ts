@@ -18,10 +18,18 @@ export function pcmToWav(pcm: Uint8Array, rate = 24000, ch = 1) {
 
 export async function geminiTts(models: string[], text: string, voice: string, style?: string): Promise<Audio> {
   let last = "";
-  for (const model of models) {
-    try {
+  for (const model of models.filter((m) => !isCool("tts:" + m))) {
+    try { return await geminiTtsOnce(model, text, voice, style, 60_000); }
+    catch (e) { last = errText(e); coolDown("tts:" + model, last); }
+  }
+  throw new Error(last || "AI ovoz limiti hozircha tugagan");
+}
+
+export async function geminiTtsOnce(model: string, text: string, voice: string, style: string | undefined, timeout: number): Promise<Audio> {
+  {
+    {
       const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
-        method: "POST", signal: AbortSignal.timeout(60_000),
+        method: "POST", signal: AbortSignal.timeout(timeout),
         headers: { "Content-Type": "application/json", "x-goog-api-key": env("GEMINI_API_KEY") ?? "" },
         body: JSON.stringify({ contents: [{ parts: [{ text: style ? `${style}: ${text}` : text }] }], generationConfig: { responseModalities: ["AUDIO"], speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: voice } } } } }),
       });
@@ -33,9 +41,8 @@ export async function geminiTts(models: string[], text: string, voice: string, s
       const raw = b64ToBytes(part.inlineData.data);
       const rate = Number(mime.match(/rate=(\d+)/)?.[1] ?? 24000);
       return { bytes: /L16|pcm/i.test(mime) ? pcmToWav(raw, rate) : raw, mime: /L16|pcm/i.test(mime) ? "audio/wav" : mime, engine: "gemini", model };
-    } catch (e) { last = errText(e); }
+    }
   }
-  throw new Error(last || "TTS ishlamadi");
 }
 
 // ---------------------------------------------------------------- VoiceStudio (OmniVoice Studio, Docker)

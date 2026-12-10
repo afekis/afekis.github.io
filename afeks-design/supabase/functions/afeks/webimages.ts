@@ -76,5 +76,5 @@ export async function webImages(query: string, n = 6, exclude: string[] = []): P
 }
 const score = (x: WebImage) => {
   const r = x.width / Math.max(1, x.height);
-  return (r >= 1.2 && r <= 2.1 ? 3 : r > 0.9 ? 1 : 0) + Math.min(3, x.width / 1000) + (x.provider === "Pexels" || x.provider === "Unsplash" ? 2 : 0) - (x.provider === "SearXNG" ? 1 : 0); // ochiq litsenziyalilar ustun
+  return (r >= 1.2 && r <= 2.1 ? 3 : r > 0.9 ? 1 : 0) + Math.min(3, x.width / 1000) + (x.provider === "Pexels" || x.provider === "Unsplash" ? 2 : 0) + (x.provider === "SearXNG" ? 1.5 : 0); // SearXNG (Google/Bing) — mavzuga eng mos
 };

@@ -6,7 +6,7 @@ import {
 } from "./lib.ts";
 import { completeChain, completeJson, completeOnce, streamChain, parseJsonLoose, type Msg } from "./llm.ts";
 import { webImages } from "./webimages.ts";
-import { geminiTts, cloneSpeak, voiceStudioProbe } from "./voice.ts";
+import { geminiTts, geminiTtsOnce, cloneSpeak, voiceStudioProbe } from "./voice.ts";
 import { webResearch, verifiedResearch, wikiSearch, searchStatus, searchProbe, type Source, type ResearchResult } from "./search.ts";
 
 const sse = (gen: (send: (o: unknown) => void) => Promise<void>) => {
@@ -325,10 +325,17 @@ async function routeAssetImage(req: Request, uid: string, kind: "slide_image" | 
   const q = String(body.query ?? "").trim();
   if (q && body.source !== "ai") {
     try {
-      const found = await webImages(q, 4, Array.isArray(body.exclude) ? body.exclude.map(String).slice(0, 40) : []);
-      for (const im of found) {
+      const ex = Array.isArray(body.exclude) ? body.exclude.map(String).slice(0, 40) : [];
+      let found = await webImages(q, 8, ex);
+      // Aniq so'rov bo'yicha topilmasa — umumiy mavzu va qisqartirilgan so'rov bilan yana izlaymiz
+      const alt = String(body.alt ?? "").trim();
+      if (found.length < 2 && alt && alt !== q) found = [...found, ...(await webImages(alt, 6, ex))];
+      if (found.length < 2) { const short = q.split(/\s+/).slice(0, 2).join(" "); if (short !== q) found = [...found, ...(await webImages(short, 6, ex))]; }
+      const until = Date.now() + 45_000;
+      for (const im of found.slice(0, 10)) {
+        if (Date.now() > until) break;
         try {
-          const r = await fetch(im.url, { headers: { "User-Agent": "AFEKS-Design/1.0" }, signal: AbortSignal.timeout(15000) });
+          const r = await fetch(im.url, { headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36", accept: "image/avif,image/webp,image/*,*/*;q=0.8", ...(im.source_url ? { referer: im.source_url } : {}) }, signal: AbortSignal.timeout(12000) });
           const ct = r.headers.get("content-type") ?? "";
           if (!r.ok || !ct.startsWith("image/")) continue;
           const bytes = new Uint8Array(await r.arrayBuffer());
@@ -360,13 +367,14 @@ async function routeSlidesStream(req: Request, uid: string) {
   const res = await reserve(uid, "slides", 1, body.idem ? String(body.idem).slice(0, 80) : null);
   if (!res.ok) return limitErr(res);
   let webRes: Reservation | undefined;
-  if (body.web || body.rare) { webRes = await reserve(uid, "web", 1); if (!webRes.ok) { await release(res); return limitErr(webRes); } }
+  // Faktlar uchun internet izlanishi sukut bo'yicha yoqiq; "web" limiti tugagan bo'lsa — faktlarsiz davom etadi (to'xtamaydi)
+  if (body.web !== false || body.rare) { webRes = await reserve(uid, "web", 1); if (!webRes.ok) { if (body.rare) { await release(res); return limitErr(webRes); } webRes = undefined; body.web = false; } }
   await logGen({ user_id: uid, kind: "slides", status: "ok", prompt: topic, model: MODEL_NAMES[useModel] });
 
   return sse(async (send) => {
     let facts = "";
     let sources: (Source & { org?: string })[] = [];
-    if (body.web || body.rare) {
+    if (body.web !== false || body.rare) {
       send({ t: "status", v: "Internetdan faktlar yig‘ilmoqda (izlash bosqichi)…" });
       try {
         const rr = await verifiedResearch({ question: topic, ...(await (async () => { const q = await searchQueries(topic + (body.rare ? " qiziqarli kam ma'lum faktlar" : ""), uid, 3); return { queries: q.web, wiki: q.wiki, urls: q.urls }; })()), lang: "uz", wanted: 8, school: /sinf|maktab|o'quvchi|o‘quvchi/i.test(String(body.audience ?? "")), judge: judgeFor(uid) });
@@ -378,12 +386,14 @@ async function routeSlidesStream(req: Request, uid: string) {
     send({ t: "status", v: "Slaydlar yozilmoqda…" });
     const sys = `Siz Gamma.app darajasidagi prezentatsiya dizayneri va ssenariy muallifisiz.
 Natijani NDJSON ko'rinishida qaytaring: HAR BIR QATOR — bitta to'liq JSON obyekt, boshqa hech narsa yozmang (markdown, izoh, \`\`\` yo'q).
-1-qator: {"type":"deck","title":"...","subtitle":"..."}
-Keyin ${count} ta qator: {"type":"slide","layout":"cover|split|split-left|full|cards|stats|quote|timeline|text|closing","title":"...","subtitle":"...","bullets":["..."],"cards":[{"title":"...","text":"..."}],"stats":[{"value":"...","label":"..."}],"quote":"...","narration":"diktor matni 2-4 tabiiy gap","image_prompt":"English photo prompt that precisely matches THIS slide's content, ${body.style ?? "cinematic natural photo, soft light"}, no text","image_query":"2-5 English keywords to find a REAL photo of this slide's subject in a photo archive (e.g. 'Registan Samarkand madrasa', 'photosynthesis leaf chloroplast')"}
+1-qator: {"type":"deck","title":"...","subtitle":"...","image_query":"2-4 English keywords for the whole topic (photo search)"}
+Keyin ${count} ta qator: {"type":"slide","layout":"cover|split|split-left|full|cards|stats|quote|timeline|text|closing","title":"...","subtitle":"...","bullets":["..."],"cards":[{"title":"...","text":"..."}],"stats":[{"value":"...","label":"..."}],"quote":"...","narration":"diktor matni 2-4 tabiiy gap","image_prompt":"English photo prompt that precisely matches THIS slide's content, ${body.style ?? "cinematic natural photo, soft light"}, no text","image_query":"2-5 English keywords to find a REAL photo of this slide's subject in a photo archive (e.g. 'Registan Samarkand madrasa', 'photosynthesis leaf chloroplast')","src":[1,3]}
 Qoidalar: til — ${body.language ?? "o'zbek (lotin)"}. Birinchi slayd layout=cover, oxirgisi layout=closing. Layoutlarni almashtirib ishlating. Har slayd BITTA asosiy fikrga xizmat qilsin, sarlavha shu fikrni aniq aytsin. Har slaydda 2-4 qisqa band yoki 3 ta karta; to'liq gaplar, chala jumla yo'q.
 "stats" maketini FAQAT manbada bor, birligi, davri va ma'nosi aniq raqamlar uchun ishlating (masalan "2023-yilda 36 mln aholi"). "90%" kabi kontekstsiz yoki manbasiz foiz, "Har yili" kabi raqam bo'lmagan qiymat stats'ga QO'YILMASIN — bunday holda "cards" ishlating.
 image_prompt aniq bo'lsin: obyektlar, soni, joy/davr, uslub; formula, raqam va yozuvlarni rasmga yozdirmang.
-${body.rare ? "Kam ma'lum, hayratlanarli, ko'pchilik eshitmagan faktlarni qo'shing — lekin faqat quyidagi manbalarda yoki ishonchli bilimda bor faktlarni; to'qimang." : "Raqam va faktlarni to'qimang; aniq bo'lmasa umumiy yozing."}
+FAKTLILIK (eng muhim qoida): cover va closing'dan boshqa HAR slaydda kamida 2 ta aniq, tekshirsa bo'ladigan fakt bo'lsin — ism, sana/yil, joy, o'lchov birligi bilan raqam, rasmiy atama, aniq misol. "Juda muhim", "katta rol o'ynaydi", "ko'plab" kabi bo'sh umumiy gaplar yozilmasin — o'rniga aniq dalil yozing.
+${facts ? `Faktlarni FAQAT pastdagi manbalardan oling. Har slaydning "src" maydoniga shu slayddagi faktlar olingan manba raqamlarini yozing (masalan [1,3]); manbada yo'q raqam, sana yoki ism YOZILMASIN. Manbalar bir-biriga zid bo'lsa, ikkalasini aytib, qaysi manbadan ekanini ko'rsating.` : `Internet manbalari berilmagan: faqat umume'tirof etilgan, darsliklarda bor faktlarni yozing; shubhali raqam, aniq bo'lmagan sana yoki foizni YOZMANG ("src" bo'sh massiv bo'lsin).`}
+${body.rare ? "Kam ma'lum, hayratlanarli faktlarni qo'shing — lekin faqat manbalarda bor faktlarni; to'qimang." : ""}
 ${body.audience ? "Auditoriya: " + String(body.audience).slice(0, 200) : ""}
 ${body.intake ? "Foydalanuvchining aniqlashtiruvchi javoblari (maqsad, auditoriya, qayerda taqdim etadi, nimaga urg'u berish kerak) — tuzilma, ohang va misollarni AYNAN shunga moslang:\n" + String(body.intake).slice(0, 1500) : ""}
 ${facts ? "\nManbalar (faktlar shu yerdan olinsin):\n" + facts : ""}`;
@@ -393,11 +403,12 @@ ${facts ? "\nManbalar (faktlar shu yerdan olinsin):\n" + facts : ""}`;
       if (!l.startsWith("{")) return;
       try {
         const o = JSON.parse(l);
-        if (o.type === "deck") send({ t: "deck", title: o.title, subtitle: o.subtitle });
+        if (o.type === "deck") send({ t: "deck", title: o.title, subtitle: o.subtitle, image_query: o.image_query });
         else if (o.type === "slide" && n < count) send({ t: "slide", i: n++, slide: o });
       } catch { /* chala qator */ }
     };
-    for await (const ev of streamChain(await chain(useModel === "afeks-2.5" ? "fast" : useModel), [{ role: "system", content: sys }, { role: "user", content: `Mavzu: ${topic}` }], { temperature: 0.7, max_tokens: 9000 }, uid, "slides")) {
+    const slideSteps = ((await chain(useModel === "afeks-2.5" ? "fast" : useModel)) as Step[]).slice().sort((a, b) => (facts ? Number(a.provider === "groq") - Number(b.provider === "groq") : 0));
+    for await (const ev of streamChain(slideSteps, [{ role: "system", content: sys }, { role: "user", content: `Mavzu: ${topic}` }], { temperature: 0.7, max_tokens: 9000 }, uid, "slides")) {
       if (ev.t === "delta") {
         buf += ev.v;
         const parts = buf.split("\n");
@@ -1317,23 +1328,21 @@ async function routeTts(req: Request, uid: string) {
   const text = String(body.text ?? "").slice(0, 1500);
   if (!text) return json({ error: "Matn yo'q" }, 400);
   const voice = String(body.voice ?? "Kore");
-  for (const step of await chain("tts")) {
-    const t = withTimeout(40_000);
+  // Limitga urilgan model bir muddat chetlab o'tiladi; javob 20 soniyadan oshmaydi (video render qotib qolmasin)
+  const models = ((await chain("tts")) as Step[]).map((x) => x.model).filter((m) => !isCool("tts:" + m));
+  if (!models.length) return json({ error: "AI ovoz limiti hozircha tugagan. Birozdan keyin urinib ko'ring.", code: "tts_off" }, 503);
+  let last = "";
+  for (const model of models) {
     try {
-      const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${step.model}:generateContent`, {
-        method: "POST", signal: t.signal,
-        headers: { "Content-Type": "application/json", "x-goog-api-key": env("GEMINI_API_KEY") },
-        body: JSON.stringify({ contents: [{ parts: [{ text: body.style ? `${body.style}: ${text}` : text }] }], generationConfig: { responseModalities: ["AUDIO"], speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: voice } } } } }),
-      });
-      const txt = await r.text();
-      if (!r.ok) throw new Error(`tts ${r.status}: ${txt.slice(0, 200)}`);
-      const part = JSON.parse(txt).candidates?.[0]?.content?.parts?.find((p: any) => p.inlineData);
-      if (!part) throw new Error("audio yo'q");
-      return json({ audio_base64: part.inlineData.data, mime: part.inlineData.mimeType ?? "audio/L16;rate=24000" });
-    } catch (e) { await logGen({ user_id: uid, kind: "voice", provider: "gemini", model: step.model, status: "error", error: errText(e) }); }
-    finally { t.done(); }
+      const a = await geminiTtsOnce(model, text, voice, body.style ? String(body.style) : undefined, 20_000);
+      return json({ audio_base64: bytesToB64(a.bytes), mime: a.mime });
+    } catch (e) {
+      last = errText(e);
+      coolDown("tts:" + model, /timeout|aborted/i.test(last) ? "429" : last);
+      await logGen({ user_id: uid, kind: "voice", provider: "gemini", model, status: "error", error: last });
+    }
   }
-  return json({ error: "Ovoz yaratilmadi" }, 502);
+  return json({ error: /429|quota/i.test(last) ? "AI ovoz limiti hozircha tugagan. Birozdan keyin urinib ko'ring." : "Ovoz yaratilmadi", code: "tts_off" }, 503);
 }
 
 /** Klonlangan ovozda gapirtirish (chat va video diktori uchun): VoiceStudio → Colab F5-TTS. */
@@ -1592,6 +1601,8 @@ Deno.serve(async (req) => {
       if (route === "study-grade-test") return await routeStudyGrade(req, adm!.id);
       if (route === "study-curator-test") return await routeStudyCurator(req, adm!.id);
       if (route === "study-report-test") return await routeStudyReport(req, adm!.id);
+      if (route === "slides-test") return await routeSlidesStream(req, adm!.id);
+      if (route === "slide-image-test") return await routeAssetImage(req, adm!.id, "slide_image");
       if (route === "image-test") {
         const b = await req.json();
         const out: unknown[] = [];

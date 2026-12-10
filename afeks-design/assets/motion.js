@@ -13,6 +13,31 @@ function loadImg(url) {
     im.src = url;
   });
 }
+
+/** Sahnalar ovozini parallel (3 tadan) tayyorlaydi. Limit/kvota xatosi kelsa — qolganlarini so'ramaydi (render qotib qolmasin). */
+export async function synthAll(ac, texts, voice, onStep = () => {}) {
+  const out = new Array(texts.length).fill(null);
+  let stop = false, missed = 0, done = 0, reason = "";
+  let next = 0;
+  const worker = async () => {
+    while (next < texts.length) {
+      const i = next++;
+      const t = texts[i];
+      if (!t) { done++; continue; }
+      if (stop) { missed++; done++; onStep(done, texts.length); continue; }
+      try { out[i] = await synthBuffer(ac, speech.clean(t), voice); }
+      catch (e) {
+        missed++;
+        const m = String(e?.message ?? e);
+        if (/limit|kvota|quota|429|ishlamadi|tts_off|band/i.test(m) || missed >= 2) { stop = true; reason = m; }
+      }
+      done++; onStep(done, texts.length);
+    }
+  };
+  await Promise.all([worker(), worker(), worker()]);
+  return { bufs: out, missed, stopped: stop, reason };
+}
+
 function wrapText(ctx, text, maxW) {
   const words = String(text ?? "").split(/\s+/).filter(Boolean);
   const lines = [];
@@ -41,15 +66,14 @@ export async function renderMotion({ scenes, theme = {}, aspect = "16:9", withVo
   const dest = ac.createMediaStreamDestination();
   onProgress(0.02, "Rasmlar yuklanmoqda…");
   const imgs = await Promise.all(scenes.map((s) => loadImg(s.image)));
-  const audios = [];
-  for (let i = 0; i < scenes.length; i++) {
-    onProgress(0.05 + (i / scenes.length) * 0.25, withVoice ? `Ovoz yozilmoqda: ${i + 1}/${scenes.length}` : "Tayyorlanmoqda…");
-    let buf = null;
-    if (withVoice && (scenes[i].narration || scenes[i].text)) {
-      try { buf = await synthBuffer(ac, speech.clean(scenes[i].narration || scenes[i].text), voice); } catch { buf = null; }
-    }
-    audios.push(buf);
-  }
+  let audios = scenes.map(() => null), voiceMissed = 0, voiceNote = "";
+  if (withVoice) {
+    onProgress(0.05, "Diktor ovozi tayyorlanmoqda…");
+    const r = await synthAll(ac, scenes.map((sc) => sc.narration || sc.text || ""), voice, (k, n) => onProgress(0.05 + (k / n) * 0.25, `Diktor ovozi: ${k}/${n}`));
+    audios = r.bufs; voiceMissed = r.missed;
+    if (r.stopped) voiceNote = "AI ovoz limiti hozircha tugagan — video qolgan qismi ovozsiz yig‘ildi.";
+    else if (r.missed) voiceNote = `${r.missed} ta sahnaga ovoz tayyorlanmadi — ular ovozsiz.`;
+  } else onProgress(0.1, "Tayyorlanmoqda…");
   // Aniq davomiylik (TZ-07): sahna vaqti ssenariyda belgilangan bo'lsa aynan shu ishlatiladi; ovoz sig'masa biroz tezlashtiriladi
   const exact = scenes.every((s) => Number(s.duration) > 0);
   const durs = scenes.map((s, i) => exact ? Number(s.duration) : Math.max(Number(s.duration) || 3.5, audios[i] ? audios[i].duration + 0.7 : String(s.narration || s.text || s.title).split(/\s+/).length / 2.6 + 1.6));
@@ -304,7 +328,7 @@ export async function renderMotion({ scenes, theme = {}, aspect = "16:9", withVo
   await new Promise((r) => (recorder.onstop = r));
   ac.close();
   const blob = new Blob(chunks, { type: mime.split(";")[0] });
-  return { blob, url: URL.createObjectURL(blob), ext: mime.includes("mp4") ? "mp4" : "webm", duration: total };
+  return { blob, url: URL.createObjectURL(blob), ext: mime.includes("mp4") ? "mp4" : "webm", duration: total, voiceMissed, voiceNote };
 }
 
 // ---------------------------------------------------------------- Server render uchun diktor yo'lagi (WAV)
@@ -323,15 +347,8 @@ function wavBlob(buf) {
 /** Har sahna diktorini o'z vaqtiga joylab, bitta WAV qiladi. Ovoz chiqmagan sahnalar soni ham qaytadi. */
 export async function narrationTrack({ scenes, voice, onProgress = () => {} }) {
   const ac = new AudioContext();
-  const bufs = [];
-  let missed = 0;
-  for (let i = 0; i < scenes.length; i++) {
-    onProgress(i / scenes.length, `Diktor ovozi: ${i + 1}/${scenes.length}`);
-    const t = scenes[i].narration || scenes[i].text;
-    let b = null;
-    if (t) { try { b = await synthBuffer(ac, speech.clean(t), voice); } catch { b = null; missed++; } }
-    bufs.push(b);
-  }
+  const r = await synthAll(ac, scenes.map((sc) => sc.narration || sc.text || ""), voice, (k, n) => onProgress(k / n, `Diktor ovozi: ${k}/${n}`));
+  const bufs = r.bufs, missed = r.missed;
   ac.close?.();
   if (!bufs.some(Boolean)) return { blob: null, missed };
   const durs = scenes.map((s) => Math.max(1, Number(s.duration) || 3));

@@ -944,3 +944,4 @@ h2:hover>.sec-redo,.sec-redo:focus-visible{opacity:1}
 .note{display:flex;gap:8px;align-items:flex-start;padding:10px 12px;border-radius:10px;background:var(--bg2);font-size:14px}
 @media (max-width:900px){.vs-grid,.vs-clone{grid-template-columns:1fr}.vs-side{position:static}}
 .spinner.sm{width:16px;height:16px;border-width:2px;display:inline-block;vertical-align:middle}
+.gs-src{position:absolute;right:46px;bottom:10px;font-size:10px;line-height:1.2;color:#fff;background:#0009;padding:3px 7px;border-radius:6px;z-index:3;opacity:.85}.gs-src a{color:#fff;margin-left:3px;text-decoration:none;font-weight:700}.gs-src a:hover{text-decoration:underline}

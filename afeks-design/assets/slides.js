@@ -8,16 +8,25 @@ import { renderMotion } from "./motion.js";
 const esc = (s) => String(s ?? "");
 
 // Slayd rasmi: avval internetdan real foto (Openverse / Wikimedia / Pexels / Unsplash, litsenziya bilan), topilmasa AI chizadi
+const IMG_LAYOUTS = new Set(["cover", "split", "split-left", "full", "quote", "closing"]);
 export async function slideImage(deck, s, { source, again } = {}) {
   const src = source ?? deck.imageSource ?? "web";
   const used = [...new Set([...(deck.usedImages ?? []), ...(again && s.imageOrigin ? [s.imageOrigin] : [])])];
   const d = await api("slide-image", {
     query: src === "ai" ? "" : (s.image_query || s.title || deck.topic || "").slice(0, 90),
+    alt: src === "ai" ? "" : (deck.image_query || deck.topic || "").slice(0, 90),
     prompt: `${s.image_prompt || s.title}, ${tplById(deck.template).photo}`, aspect: "16:9", source: src, exclude: used,
   });
   s.image = d.url; s.credit = d.credit ?? null; s.imageOrigin = d.origin ?? null; s.imageFailed = false;
   if (d.origin) deck.usedImages = [...used, d.origin].slice(-60);
   return d;
+}
+
+// Slayddagi faktlar qaysi manbadan — kichik izoh: "Manba: [1] [3]" (bosilsa manbaga o'tadi)
+function srcNote(deck, s) {
+  const ids = (Array.isArray(s.src) ? s.src : []).map(Number).filter((n) => n >= 1 && deck.sources?.[n - 1]);
+  if (!ids.length) return null;
+  return h("span", { class: "gs-src" }, "Manba: ", ...[...new Set(ids)].slice(0, 4).map((n) => h("a", { href: deck.sources[n - 1].url, target: "_blank", rel: "noopener", title: deck.sources[n - 1].title }, `[${n}]`)));
 }
 
 // ---------------------------------------------------------------- slayd chizish
@@ -59,7 +68,8 @@ export function renderSlide(deck, s, i, { editable = false, onEdit } = {}) {
     class: `gs gs-${t.mode} ${t.dark ? "dark" : "light"} L-${L}`,
     style: { background: tplBackground(t), color: t.fg, "--acc": t.accent, "--card": t.card, "--fg": t.fg, "--hfont": `"${t.font}"` },
     "aria-label": `Slayd ${i + 1}`,
-  }, inner, s.image && s.credit && s.credit.provider !== "AI" ? h("a", { class: "gs-credit", href: s.credit.source_url, target: "_blank", rel: "noopener", title: s.credit.title || "Rasm manbasi" }, `Foto: ${s.credit.author} · ${s.credit.license} · ${s.credit.provider}`) : null, h("span", { class: "gs-pg" }, `${i + 1}`));
+  }, inner, s.image && s.credit && s.credit.provider !== "AI" ? h("a", { class: "gs-credit", href: s.credit.source_url, target: "_blank", rel: "noopener", title: s.credit.title || "Rasm manbasi" }, `Foto: ${s.credit.author} · ${s.credit.license} · ${s.credit.provider}`) : null,
+    srcNote(deck, s), h("span", { class: "gs-pg" }, `${i + 1}`));
 }
 
 // ---------------------------------------------------------------- bosh sahifa
@@ -73,7 +83,7 @@ export async function slidesStudio(deckId) {
     if (data) return editor(wrap, data.data, data);
     toast("Prezentatsiya topilmadi", "bad");
   }
-  const opts = { count: 8, template: "afeks", language: "o‘zbek (lotin)", model: canUse("pro") ? "afeks-3.1-pro" : "afeks-2.5", images: true, imageSource: "web", web: false, rare: false, audience: "" };
+  const opts = { count: 8, template: "afeks", language: "o‘zbek (lotin)", model: canUse("pro") ? "afeks-3.1-pro" : "afeks-2.5", images: true, imageSource: "web", web: true, rare: false, audience: "" };
   const topic = h("textarea", { class: "gamma-input", rows: "2", placeholder: "Nima haqida prezentatsiya? Masalan: Sun’iy intellekt ta’limda — talabalar uchun" });
   topic.value = sessionStorage.getItem("afeks-slides-topic") ?? "";
   sessionStorage.removeItem("afeks-slides-topic");
@@ -104,7 +114,7 @@ export async function slidesStudio(deckId) {
           h("button", { class: "pill-sel", type: "button", onclick: () => pickTemplate(opts.template, (id) => { opts.template = id; tplName.textContent = tplById(id).name; }) }, icon("slides"), "Shablon: ", tplName),
           h("select", { class: "pill-sel", "aria-label": "Rasmlar", title: "Rasmlar qayerdan olinsin", onchange: (e) => { opts.imageSource = e.target.value; opts.images = e.target.value !== "none"; } },
             [["web", "Rasmlar: internetdan (tez, real foto)"], ["ai", "Rasmlar: AI chizadi"], ["none", "Rasmsiz"]].map(([v, l]) => h("option", { value: v, selected: v === opts.imageSource }, l))),
-          toggle("web", "Internetdan faktlar", "Bing va Vikipediyadan haqiqiy faktlar"),
+          toggle("web", "Internetdan faktlar", "Ishonchli manbalardan aniq faktlar va har slaydda manba raqami (tavsiya etiladi)"),
           toggle("rare", "Kam ma’lum faktlar", "Hech kim eshitmagan qiziqarli ma’lumotlar"),
           h("span", { class: "spacer" }), costEl,
           h("button", { class: "btn primary", type: "button", onclick: go }, icon("bolt"), "Yaratish"))),
@@ -167,14 +177,15 @@ async function build(wrap, deck, opts) {
     await apiStream("slides-stream", { topic: deck.topic, count: opts.count, language: opts.language, model: opts.model, web: opts.web, rare: opts.rare, audience: opts.audience, intake: opts.intake ?? "", style: tplById(deck.template).photo }, (ev) => {
       if (ev.t === "status") setStatus(ev.v);
       else if (ev.t === "sources") deck.sources = ev.sources;
-      else if (ev.t === "deck") { deck.title = ev.title ?? deck.topic; deck.subtitle = ev.subtitle ?? ""; head.querySelector(".deck-h").textContent = deck.title; }
+      else if (ev.t === "deck") { deck.title = ev.title ?? deck.topic; deck.subtitle = ev.subtitle ?? ""; deck.image_query = ev.image_query ?? ""; head.querySelector(".deck-h").textContent = deck.title; }
       else if (ev.t === "slide") {
         const s = ev.slide; deck.slides.push(s);
         const i = deck.slides.length - 1;
         setStatus(`Slayd ${i + 1}/${opts.count} yozildi${opts.images ? " — rasmlar chizilmoqda…" : ""}`);
         stream.append(slideWrap(i));
         stream.lastChild.scrollIntoView({ behavior: "smooth", block: "end" });
-        if (opts.images) { imgQueue.push({ s, i }); pumpImages(); }
+        // Rasm faqat uni ko'rsatadigan maketlarga so'raladi (kartalar/raqamlar/timeline/matnda rasm yo'q)
+        if (opts.images && IMG_LAYOUTS.has(s.layout ?? "split")) { imgQueue.push({ s, i }); pumpImages(); }
       } else if (ev.t === "error") throw new Error(ev.error);
     });
     done = true;
@@ -354,7 +365,8 @@ export function motionModal({ title, scenes, theme, aspect = "16:9" }) {
     try {
       const r = await renderMotion({ scenes, theme, aspect: asp.value, withVoice: voiceOn.checked, canvas, onProgress: (p, l) => { bar.style.width = Math.round(p * 100) + "%"; status.textContent = l; } });
       const name = `${(title || "afeks").replace(/[^\w\s-]/g, "").trim().slice(0, 40) || "afeks"}.${r.ext}`;
-      status.replaceChildren(h("span", {}, `Tayyor! ${Math.round(r.duration)} soniya. `), h("a", { class: "btn primary", href: r.url, download: name }, icon("download"), `${r.ext.toUpperCase()} yuklab olish`));
+      status.replaceChildren(h("span", {}, `Tayyor! ${Math.round(r.duration)} soniya. `), h("a", { class: "btn primary", href: r.url, download: name }, icon("download"), `${r.ext.toUpperCase()} yuklab olish`),
+        r.voiceNote ? h("small", { class: "muted", style: { display: "block", marginTop: "6px" } }, r.voiceNote) : null);
       canvas.replaceWith(h("video", { src: r.url, controls: true, style: { width: "100%", borderRadius: "14px", maxHeight: "60vh" } }));
     } catch (e) { status.textContent = "Xato: " + e.message; startBtn.disabled = false; }
   };
@@ -417,7 +429,15 @@ async function exportPptx(deck, btn) {
       else if (items.length) sl.addText(items.map((x) => ({ text: String(x), options: { bullet: { code: "25CF" }, breakLine: true } })), { x: 0.6, y: fullImg ? 4.6 : 2.7, w: tw, h: fullImg ? 2.4 : 4.3, fontSize: 18, color: tc, fontFace: "Arial", valign: "top", paraSpaceAfter: 8, fit: "shrink" });
       sl.addShape(pptx.ShapeType.rect, { x: 0.6, y: fullImg ? 2.25 : 0.45, w: 1.1, h: 0.08, fill: { color: acc } });
       if (s.credit && s.credit.provider !== "AI") sl.addText(`Foto: ${s.credit.author} · ${s.credit.license} · ${s.credit.provider}`, { x: 0.6, y: 7.05, w: 12, h: 0.3, fontSize: 9, color: tc, transparency: 30, fontFace: "Arial" });
+      const ids = [...new Set((Array.isArray(s.src) ? s.src : []).map(Number).filter((n) => deck.sources?.[n - 1]))];
+      if (ids.length) sl.addText(`Manba: ${ids.map((n) => `[${n}]`).join(" ")}`, { x: 9.8, y: 7.05, w: 3, h: 0.3, fontSize: 9, color: tc, align: "right", transparency: 30, fontFace: "Arial" });
       if (s.narration) sl.addNotes(s.narration);
+    }
+    if (deck.sources?.length) {
+      const sl = pptx.addSlide();
+      sl.background = { color: bg };
+      sl.addText("Manbalar", { x: 0.6, y: 0.5, w: 12, h: 0.9, fontSize: 30, bold: true, color: fg, fontFace: "Arial" });
+      sl.addText(deck.sources.slice(0, 12).map((x, k) => ({ text: `[${k + 1}] ${x.title}`, options: { hyperlink: { url: x.url }, breakLine: true } })), { x: 0.6, y: 1.5, w: 12.1, h: 5.6, fontSize: 14, color: fg, fontFace: "Arial", valign: "top", paraSpaceAfter: 6, fit: "shrink" });
     }
     const name = (deck.title || deck.topic || "afeks-prezentatsiya").replace(/[\\/:*?"<>|]+/g, " ").trim().slice(0, 60) || "afeks-prezentatsiya";
     await pptx.writeFile({ fileName: `${name}.pptx` });

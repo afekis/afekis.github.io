@@ -263,7 +263,8 @@ function storyboard(root, script, opts) {
       const r = await renderMotion({ scenes, theme, aspect: opts.aspect, withVoice: opts.withVoice, voice: opts.voice, canvas, onProgress: (p, l) => { bar.style.width = Math.round(p * 100) + "%"; rstat.textContent = l; } });
       const name = `${(script.title || "afeks-video").replace(/[^\w\s-]/g, "").trim().slice(0, 40) || "afeks-video"}.${r.ext}`;
       result.replaceChildren(h("video", { src: r.url, controls: true, autoplay: true, playsinline: true, class: "motion-canvas", style: { aspectRatio: asp } }),
-        h("div", { class: "row" }, h("a", { class: "btn primary", href: r.url, download: name }, icon("download"), `${r.ext.toUpperCase()} yuklab olish`), h("small", { class: "muted" }, `${r.duration.toFixed(1)} soniya (tanlangan: ${opts.duration} s) · ${opts.aspect}`)));
+        h("div", { class: "row" }, h("a", { class: "btn primary", href: r.url, download: name }, icon("download"), `${r.ext.toUpperCase()} yuklab olish`), h("small", { class: "muted" }, `${r.duration.toFixed(1)} soniya (tanlangan: ${opts.duration} s) · ${opts.aspect}`)),
+        r.voiceNote ? h("small", { class: "muted" }, r.voiceNote) : null);
     } catch (e) { rstat.textContent = "Xato: " + e.message; }
     finally { renderBtn.disabled = false; }
   };
