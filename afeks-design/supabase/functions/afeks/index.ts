@@ -4,7 +4,7 @@ import {
   db, env, loadSecrets, json, CORS, settings, chain, cost, getUser, profile, reserve, settle, release, limitStatus, type Reservation, logGen,
   withTimeout, errText, uploadMedia, b64ToBytes, bytesToB64, MODEL_NAMES, MODEL_MIN, MODEL_ROLE, PREMIUM, modelAllowed, normModel, OPENAI_COMPAT, baseOf, hasKey, coolDown, isCool, clearSettingsCache, type Step,
 } from "./lib.ts";
-import { completeChain, completeOnce, streamChain, parseJsonLoose, type Msg } from "./llm.ts";
+import { completeChain, completeJson, completeOnce, streamChain, parseJsonLoose, type Msg } from "./llm.ts";
 import { webImages } from "./webimages.ts";
 import { webResearch, verifiedResearch, wikiSearch, type Source, type ResearchResult } from "./search.ts";
 
@@ -745,6 +745,14 @@ const studyCtx = (d: any) => `Daraja: ${LEVELS[d.level] ?? LEVELS["5-9"]}. Uslub
 const ownLesson = async (id: unknown, uid: string) => (await db.from("study_lessons").select("*").eq("id", String(id ?? "")).eq("user_id", uid).single()).data;
 
 /** 1-bosqich: ishonchli manbalarni topib o'qiydi va faqat ularga tayangan maqola yozadi. */
+/** Study uchun uzun JSON yozadigan modellar: avval kuchli zanjir, keyin oddiy va tezkor zanjir (takrorlarsiz). */
+async function studySteps(strong: boolean) {
+  const seen = new Set<string>(), out: any[] = [];
+  for (const n of [strong ? "afeks-3.1-pro" : "afeks-2.5", "afeks-2.5", "afeks-3.1-pro", "fast"]) {
+    for (const x of await chain(n)) { const k = x.provider + "|" + x.model; if (!seen.has(k)) { seen.add(k); out.push(x); } }
+  }
+  return out;
+}
 async function routeStudy(req: Request, uid: string) {
   const body = await req.json();
   const topic = String(body.topic ?? "").trim().slice(0, 300);
@@ -765,7 +773,7 @@ async function routeStudy(req: Request, uid: string) {
     const rr: ResearchResult = await verifiedResearch({ question: topic, queries: qp.web, wiki: qp.wiki, urls: qp.urls, lang: "uz", wanted: 6, school, judge: judgeFor(uid) });
     const src = rr.sources.slice(0, 6);
     const words = Math.round(Math.min(1300, Math.max(350, d.minutes * 18)));
-    const r = await completeChain(await chain(strong ? "afeks-3.1-pro" : "afeks-2.5"), [
+    const r = await completeJson(await studySteps(strong), [
       { role: "system", content: `Siz tajribali o'qituvchi va ilmiy muharrirsiz. ${studyCtx(d)}
 Mavzu bo'yicha tushunarli o'quv maqolasi yozing (~${words} so'z). FAQAT JSON qaytaring:
 {"title":"...","intro":"1-2 gapli kirish","sections":[{"heading":"...","body":"markdown matn"}],"key_terms":[{"term":"...","def":"...","cite":[1]}],"formulas":[{"formula":"...","meaning":"...","cite":[1]}],"examples":["hayotiy misol 1","..."],"unverified":["manbada tasdiqlanmagan, lekin aytilgan fikr"]}
@@ -776,8 +784,8 @@ QAT'IY QOIDALAR:
 - formulas — faqat mavzuda haqiqatan formula/qoida bo'lsa, aks holda bo'sh massiv.
 ${src.length ? "\nMANBALAR (o'qilgan va mavzuga mosligi tekshirilgan):\n" + sourcesBlock(src as Source[], 1600) : "\nISHONCHLI MANBA TOPILMADI: hech qanday [n] havola qo'ymang; umumiy bilimga asoslangan har bir muhim faktni \"(Manbada aniq tasdiqlanmadi)\" deb belgilang."}${notes ? "\n\nO'quvchining konspekti/TZ (shunga ham tayaning):\n" + notes : ""}` },
       { role: "user", content: `Mavzu: ${topic}` },
-    ], { json: true, max_tokens: 7000, temperature: 0.4, timeout: 90_000 }, uid, "study");
-    const A = parseJsonLoose(r.content);
+    ], { json: true, max_tokens: 7000, temperature: 0.4, timeout: 90_000 }, uid, "study", (j) => Array.isArray(j.sections) && j.sections.length > 0);
+    const A = r.json;
     if (!Array.isArray(A.sections) || !A.sections.length) throw new Error("maqola bo'sh chiqdi");
     d.article = A;
     d.sources = src.map((x: any, i: number) => ({ n: i + 1, title: x.title, url: x.url, org: x.org ?? null, date: x.date ?? null }));
@@ -802,9 +810,12 @@ async function routeStudyBuild(req: Request, uid: string) {
   if (!row) return json({ error: "Dars topilmadi" }, 404);
   const d = row.data;
   if (d.video && d.curator && d.test) return json({ data: d });
+  const tStart = Date.now();
   const secs = Math.min(120, Math.max(60, Math.round(d.minutes * 2)));
   const art = [d.article.title, d.article.intro, ...d.article.sections.map((x: any) => `## ${x.heading}\n${x.body}`), "Formulalar: " + JSON.stringify(d.article.formulas ?? []), "Misollar: " + (d.article.examples ?? []).join(" | ")].join("\n\n").slice(0, 6500);
-  const r = await completeChain(await chain("afeks-3.1-pro"), [
+  let r: any;
+  try {
+  r = await completeJson(await studySteps(true), [
     { role: "system", content: `Siz o'quv video rejissyori va metodistsiz. ${studyCtx(d)}
 Quyidagi maqola asosida FAQAT JSON qaytaring:
 {"video":{"title":"...","scenes":[{"type":"intro|concept|formula|flow|cycle|compare|timeline|example|quiz|summary","title":"2-7 so'z","text":"1-2 qisqa gap","items":["2-6 so'zli band"],"formula":"faqat formula sahnasida","left":"compare chap ustun","right":"compare o'ng ustun","pairs":[["chap","o'ng"]],"answer":"faqat quiz: qisqa javob","narration":"diktor matni","duration":8,"source":"[n] faqat maqoladagi manba bo'lsa","broll":"English prompt for a short realistic AI video clip illustrating this scene, no text (faqat intro va example sahnalarida)"}]},
@@ -815,9 +826,13 @@ DIKTOR MATNI — darsning asosiy qismi: har sahnada 2-4 to'liq gap (15-35 so'z),
 summary sahnasida items — 3-4 ta asosiy xulosa.
 TEST: aynan 4 ta savol; kamida bittadan oddiy, vaziyatli va xato_topish; to'g'ri javob o'rni har xil bo'lsin; faqat maqoladagi bilimga tayaning.` },
     { role: "user", content: art },
-  ], { json: true, max_tokens: 7000, temperature: 0.5, timeout: 90_000 }, uid, "study");
-  let B: any;
-  try { B = parseJsonLoose(r.content); } catch { return json({ error: "Video ssenariy tuzilmadi, qayta urinib ko'ring.", stage: "study", retry: true }, 502); }
+  ], { json: true, max_tokens: 7000, temperature: 0.5, timeout: 90_000 }, uid, "study",
+    (j) => (j.video?.scenes?.length ?? 0) >= 3 && (j.test?.length ?? 0) >= 4 && (j.curator?.questions?.length ?? 0) >= 2);
+  } catch (e) {
+    await logGen({ user_id: uid, kind: "study", status: "error", prompt: d.topic, error: errText(e) });
+    return json({ error: "Video ssenariy tuzilmadi — modellar band. Bir daqiqadan keyin qayta urinib ko'ring.", stage: "study", retry: true }, 502);
+  }
+  const B: any = r.json;
   const scenes = (B.video?.scenes ?? []).filter((x: any) => SCENE_TYPES.includes(x.type)).slice(0, 12).map((x: any) => ({ ...x, duration: Math.min(Math.max(Number(x.duration) || 8, 4), 20), items: Array.isArray(x.items) ? x.items.slice(0, 6).map(String) : undefined }));
   // Davomiylik diktor matniga moslanadi (~2,3 so'z/soniya): jim turib qoladigan uzun sahna bo'lmasin
   const MIN: Record<string, number> = { intro: 5, quiz: 7, formula: 6, flow: 7, cycle: 7, summary: 6 };
@@ -834,8 +849,8 @@ TEST: aynan 4 ta savol; kamida bittadan oddiy, vaziyatli va xato_topish; to'g'ri
     if (x.type === "compare" && !(x.pairs?.length >= 2) && !(x.left && x.right)) x.type = "concept";
     if (x.type === "formula" && !x.formula) x.type = "concept";
   });
-  // Fakt tekshiruvi: diktor matni va ekrandagi matn maqolaga zid bo'lmasin
-  try {
+  // Fakt tekshiruvi: diktor matni va ekrandagi matn maqolaga zid bo'lmasin (vaqt qolgan bo'lsa)
+  if (Date.now() - tStart < 85_000) try {
     const chk = await completeChain(await chain("afeks-3.1-pro"), [
       { role: "system", content: `Siz qat'iy fan muharririsiz. Video dars sahnalaridagi har bir "narration" va "text" ni MAQOLA va umumiy fan bilimiga ko'ra tekshiring. Noto'g'ri, chalg'ituvchi yoki maqolada yo'q raqam/fakt bo'lsa — to'g'rilangan variantini bering (uslub va uzunlikni saqlang). FAQAT JSON: {"fixes":[{"i":0,"narration":"to'g'rilangan matn yoki null","text":"to'g'rilangan matn yoki null","why":"qisqa sabab"}]}. Xato bo'lmasa fixes bo'sh.` },
       { role: "user", content: JSON.stringify({ maqola: art.slice(0, 6000), sahnalar: scenes.map((x: any, i: number) => ({ i, title: x.title, text: x.text, narration: x.narration, items: x.items, answer: x.answer })) }) },
@@ -915,7 +930,9 @@ async function routeStudyCurator(req: Request, uid: string) {
   if (ans.filter((x: string) => x.trim().length >= 5).length < 2 || own.trim().length < 20) return json({ error: "Ikkala savolga javob yozing va mavzuni o'z so'zlaringiz bilan tushuntiring (kamida 1-2 gap)." }, 400);
   const d = row.data;
   const art = d.article.sections.map((x: any) => `## ${x.heading}\n${x.body}`).join("\n\n").slice(0, 7000);
-  const r = await completeChain(await chain("afeks-3.1-pro"), [
+  let C: any;
+  try {
+  const r = await completeJson(await studySteps(true), [
     { role: "system", content: `Siz AI kurator-ustozsiz. ${studyCtx(d)}
 O'quvchi javoblarini maqola asosida baholang. FAQAT JSON:
 {"items":[{"score":0-100,"verdict":"to'g'ri|qisman|noto'g'ri","mistakes":["aniq xato"],"correct":"to'g'ri va to'liq javob (2-4 gap)"},{...}],"explain":{"score":0-100,"mistakes":["..."],"missing":["tushuntirishda yetishmagan muhim fikr"]},"reexplain":"xatolar bo'yicha qayta izoh — markdown, 80-200 so'z, o'quvchining aynan xatosiga qaratilgan","topics":{"kuchli":["..."],"zaif":["..."]}}
@@ -926,9 +943,9 @@ BAHOLASH QOIDALARI:
 - Savolga aloqasiz javob — 0-20. Maqolada yo'q faktni to'g'ri deb hisoblamang.
 - reexplain o'quvchining AYNAN xatolariga qaratilsin, uslubga mos.` },
     { role: "user", content: JSON.stringify({ maqola: art, savollar: [{ savol: d.curator.questions[0], javob: ans[0] }, { savol: d.curator.questions[1], javob: ans[1] }], topshiriq: d.curator.explain_task, oquvchi_tushuntirishi: own }) },
-  ], { json: true, max_tokens: 3500, temperature: 0.3, timeout: 60_000 }, uid, "study");
-  let C: any;
-  try { C = parseJsonLoose(r.content); } catch { return json({ error: "Kurator javobni baholay olmadi, qayta yuboring.", retry: true }, 502); }
+  ], { json: true, max_tokens: 3500, temperature: 0.3, timeout: 60_000 }, uid, "study", (j) => Array.isArray(j.items) && j.items.length > 0);
+  C = r.json;
+  } catch { return json({ error: "Kurator javobni baholay olmadi, qayta yuboring.", retry: true }, 502); }
   const sc = (x: any) => Math.min(100, Math.max(0, Math.round(Number(x?.score) || 0)));
   const result = { items: (C.items ?? []).slice(0, 2).map((x: any) => ({ ...x, score: sc(x) })), explain: { ...(C.explain ?? {}), score: sc(C.explain) }, reexplain: String(C.reexplain ?? ""), topics: C.topics ?? {}, answers: ans, own };
   const avg = Math.round(((result.items[0]?.score ?? 0) + (result.items[1]?.score ?? 0) + result.explain.score) / 3);
@@ -982,12 +999,14 @@ async function routeStudyReport(req: Request, uid: string) {
   ];
   const mastery = Math.round(cur.avg * 0.4 + P.test.pct * 0.6);
   const goalNum = Number(String(d.goal ?? "").match(/(\d{2,3})\s*%/)?.[1] ?? 85);
-  const r = await completeChain(await chain("fast"), [
+  let R: any = {};
+  try {
+  const r = await completeJson([...(await chain("fast")), ...(await studySteps(false))], [
     { role: "system", content: `Siz AI kuratorsiz. ${studyCtx(d)} O'quvchi natijalari asosida FAQAT JSON qaytaring: {"strengths":["aniq kuchli tomon"],"weaknesses":["aniq zaif tomon — qaysi tushuncha"],"next_steps":["aniq, bajariladigan qadam (nima, qancha vaqt)"],"verdict":"1-2 gapli umumiy xulosa ustoz uslubida"}. 2-4 tadan band. Umumiy gaplar emas — aynan shu mavzu va shu xatolar haqida yozing.` },
     { role: "user", content: JSON.stringify({ mavzu: d.topic, maqsad: d.goal, maqsad_foiz: goalNum, ozlashtirish: mastery, ballar: Object.fromEntries(rows), kurator_xatolari: [...(cur.items ?? []).flatMap((x: any) => x.mistakes ?? []), ...(cur.explain?.mistakes ?? []), ...(cur.explain?.missing ?? [])].slice(0, 10), test: P.test.items.map((x: any) => ({ tur: x.type, togri: x.correct })), kurator_mavzular: cur.topics }) },
   ], { json: true, max_tokens: 1500, temperature: 0.3, timeout: 45_000 }, uid, "study");
-  let R: any = {};
-  try { R = parseJsonLoose(r.content); } catch { R = {}; }
+  R = r.json;
+  } catch { R = {}; }
   const report = { mastery, goal: goalNum, reached: mastery >= goalNum, rows, ascii: asciiBars([...rows, ["UMUMIY", mastery]], goalNum), strengths: R.strengths ?? [], weaknesses: R.weaknesses ?? [], next_steps: R.next_steps ?? [], verdict: R.verdict ?? "", at: new Date().toISOString() };
   await db.from("study_lessons").update({ progress: { ...P, stage: 6, report, done: true }, updated_at: new Date().toISOString() }).eq("id", row.id);
   return json({ report });
@@ -1480,6 +1499,14 @@ Deno.serve(async (req) => {
       }
       if (route === "study-test") return await routeStudy(req, adm!.id);
       if (route === "study-build-test") return await routeStudyBuild(req, adm!.id);
+      if (route === "study-rebuild-test") { // qotib qolgan darsni egasi nomidan qayta tuzish (javob mazmuni qaytarilmaydi)
+        const b = await req.clone().json();
+        const { data: L } = await db.from("study_lessons").select("user_id").eq("id", String(b.id ?? "")).single();
+        if (!L) return json({ error: "yo'q" }, 404);
+        const r = await routeStudyBuild(req, L.user_id);
+        const j = await r.json();
+        return json({ status: r.status, scenes: j.data?.video?.scenes?.length ?? 0, tests: j.data?.test?.length ?? 0, error: j.error ?? null });
+      }
       if (route === "study-grade-test") return await routeStudyGrade(req, adm!.id);
       if (route === "study-curator-test") return await routeStudyCurator(req, adm!.id);
       if (route === "study-report-test") return await routeStudyReport(req, adm!.id);

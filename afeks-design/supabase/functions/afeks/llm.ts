@@ -151,9 +151,65 @@ export async function* streamChain(steps: Step[], messages: Msg[], opts: { max_t
   yield { t: "error", error: "Hozir barcha modellar band. Bir daqiqadan keyin qayta urining." };
 }
 
+/** Uzilgan yoki biroz buzilgan JSON ni tuzatadi: ortiqcha vergul, yopilmagan qavs/qator, kesilgan oxirgi element. */
+export function repairJson(raw: string): string {
+  let t = raw.replace(/,\s*([}\]])/g, "$1");
+  try { JSON.parse(t); return t; } catch { /* davom */ }
+  const stack: string[] = [];
+  let inStr = false, esc = false, lastSafe = -1, safeStack: string[] = [];
+  for (let i = 0; i < t.length; i++) {
+    const c = t[i];
+    if (inStr) {
+      if (esc) esc = false; else if (c === "\\") esc = true; else if (c === '"') inStr = false;
+      continue;
+    }
+    if (c === '"') { inStr = true; continue; }
+    if (c === "{" || c === "[") stack.push(c === "{" ? "}" : "]");
+    else if (c === "}" || c === "]") { stack.pop(); lastSafe = i; safeStack = [...stack]; if (!stack.length) break; }
+    else if (c === ",") { lastSafe = i - 1; safeStack = [...stack]; }
+  }
+  if (!stack.length) return t;
+  // oxirgi to'liq elementgacha kesamiz va qavslarni yopamiz
+  const cut = lastSafe >= 0 ? t.slice(0, lastSafe + 1) : t;
+  return cut.replace(/,\s*$/, "").replace(/,\s*([}\]])/g, "$1") + safeStack.reverse().join("");
+}
+
 export function parseJsonLoose(s: string) {
-  const m = s.match(/```(?:json)?\s*([\s\S]*?)```/);
+  const m = s.match(/```(?:json)?\s*([\s\S]*?)(?:```|$)/);
   const raw = (m ? m[1] : s).trim();
   const a = raw.indexOf("{"), b = raw.lastIndexOf("}");
-  return JSON.parse(raw.slice(a, b + 1));
+  if (a < 0) throw new Error("JSON topilmadi");
+  try { return JSON.parse(raw.slice(a, b + 1)); } catch { /* tuzatamiz */ }
+  return JSON.parse(repairJson(raw.slice(a)));
+}
+
+/** JSON qaytarishi shart bo'lgan so'rov: javob buzilsa yoki tekshiruvdan o'tmasa keyingi modelga o'tadi.
+ *  Groq json_validate_failed bersa — o'sha modelni json rejimisiz qayta so'raydi. */
+export async function completeJson(steps: Step[], messages: Msg[], opts: Opts = {}, uid?: string, kind = "chat", ok: (j: any) => boolean = () => true) {
+  const errors: string[] = [];
+  const end = Date.now() + 135_000; // Edge funksiya devoriy vaqt chegarasidan oshmasin
+  for (const step of [...steps, LAST_RESORT]) {
+    if (!hasKey(step.provider) || !OPENAI_COMPAT[step.provider]) continue;
+    const ck = `${step.provider}|${step.model}`;
+    if (isCool(ck) && step !== LAST_RESORT) continue;
+    for (const useJson of [opts.json !== false, false]) {
+      const left = end - Date.now();
+      if (left < 12_000) throw new Error("JSON javob olinmadi (vaqt tugadi). " + errors.join(" | ").slice(0, 400));
+      const t0 = Date.now();
+      try {
+        const r = await completeOnce(step, messages, { ...opts, json: useJson, timeout: Math.min(opts.timeout ?? 60_000, left) });
+        const j = parseJsonLoose(r.content);
+        if (!ok(j)) throw new Error("JSON tuzilmasi to'liq emas");
+        return { ...r, json: j, step, ms: Date.now() - t0 };
+      } catch (e) {
+        const m = errText(e);
+        errors.push(`${ck}: ${m.slice(0, 120)}`);
+        await logGen({ user_id: uid, kind, provider: step.provider, model: step.model, status: "error", error: m, duration_ms: Date.now() - t0 });
+        if (useJson && /json_validate_failed|response_format|JSON/i.test(m)) continue; // json rejimisiz yana bir urinish
+        if (!/JSON|tuzilmasi/.test(m)) coolDown(ck, m);
+        break;
+      }
+    }
+  }
+  throw new Error("JSON javob olinmadi. " + errors.join(" | ").slice(0, 500));
 }
