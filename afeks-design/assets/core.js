@@ -2,6 +2,17 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.120.0";
 import { marked } from "https://esm.sh/marked@15.0.12";
 import DOMPurify from "https://esm.sh/dompurify@3.2.6";
+
+// Eski brauzer / Android WebView / http sahifada crypto.randomUUID bo'lmaydi — zaxira (Study, prezentatsiya, ovoz shunga bog'liq)
+if (typeof crypto !== "undefined" && typeof crypto.randomUUID !== "function") {
+  crypto.randomUUID = () => {
+    const b = new Uint8Array(16);
+    if (crypto.getRandomValues) crypto.getRandomValues(b); else for (let i = 0; i < 16; i++) b[i] = Math.floor(Math.random() * 256);
+    b[6] = (b[6] & 0x0f) | 0x40; b[8] = (b[8] & 0x3f) | 0x80;
+    const x = [...b].map((v) => v.toString(16).padStart(2, "0")).join("");
+    return `${x.slice(0, 8)}-${x.slice(8, 12)}-${x.slice(12, 16)}-${x.slice(16, 20)}-${x.slice(20)}`;
+  };
+}
 import { CONFIG } from "./config.js";
 
 export { CONFIG };
