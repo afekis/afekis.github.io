@@ -225,6 +225,20 @@ async function makeImage(uid: string | null, prompt: string, aspect: string, kin
         if (!r.ok) throw new Error(`huggingface ${r.status}: ${(await r.text()).slice(0, 200)}`);
         type = r.headers.get("content-type") ?? type;
         bytes = new Uint8Array(await r.arrayBuffer());
+      } else if (step.provider === "openrouter-image") {
+        // OpenRouter Image API: POST /api/v1/images (model + prompt → base64 rasmlar)
+        const call = (withAspect: boolean) => fetch("https://openrouter.ai/api/v1/images", { method: "POST", signal: t.signal,
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${env("OPENROUTER_API_KEY")}`, "HTTP-Referer": "https://afekis.github.io/afeks-design/", "X-Title": "AFEKS Design" },
+          body: JSON.stringify({ model: step.model, prompt, n: 1, ...(withAspect ? { aspect_ratio: aspect } : {}) }) });
+        let r = await call(true);
+        if (r.status === 400) r = await call(false);
+        if (!r.ok) throw new Error(`openrouter-image ${r.status}: ${(await r.text()).slice(0, 220)}`);
+        const d = await r.json();
+        const it = d.data?.[0] ?? {};
+        const b64 = it.b64_json ?? it.image_base64 ?? (typeof it.url === "string" && it.url.startsWith("data:") ? it.url.split(",")[1] : null);
+        if (b64) { bytes = b64ToBytes(b64); type = it.mime_type ?? "image/png"; }
+        else if (it.url) { const rr = await fetch(it.url, { signal: t.signal }); bytes = new Uint8Array(await rr.arrayBuffer()); type = rr.headers.get("content-type") ?? "image/png"; }
+        else throw new Error("openrouter-image: rasm qaytmadi");
       } else if (step.provider === "gemini-image") {
         const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${step.model}:generateContent`, { method: "POST", signal: t.signal,
           headers: { "Content-Type": "application/json", "x-goog-api-key": env("GEMINI_API_KEY") },
