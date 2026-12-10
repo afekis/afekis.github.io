@@ -164,6 +164,30 @@ export async function renderMotion({ scenes, theme = {}, aspect = "16:9", withVo
       ctx.font = `800 ${big * 0.8}px "${font}", Lexend, sans-serif`;
       wrapText(ctx, s.title ?? "", maxW).slice(0, 2).forEach((l, k) => center(l, H * 0.62 + k * big * 0.9, big * 0.8, fg, 800, ease((t - 0.9) / 0.4)));
       if (s.text) center(s.text.slice(0, 80), H * 0.62 + big * 1.9, mid, accent, 600, ease((t - 1.3) / 0.4));
+    } else if (v === "morph") {
+      // Shakl morfi (Blender shape keys'ning brauzer varianti): doira → kvadrat → to'lqinli gul → doira
+      const R = Math.min(W, H) * 0.17, cx = W / 2, cy = H * 0.38, q = Math.min(1, t / d);
+      const bump = (a, b) => Math.max(0, Math.min(1, (q - a) / (b - a)));
+      const sq = bump(0.12, 0.38) * (1 - bump(0.45, 0.58)), wv = bump(0.5, 0.75) * (1 - 0.75 * bump(0.85, 1));
+      const rot = q * Math.PI * 1.2;
+      ctx.save(); ctx.translate(cx, cy); ctx.rotate(rot);
+      ctx.beginPath();
+      for (let k = 0; k <= 180; k++) {
+        const th = (k / 180) * Math.PI * 2;
+        const square = 1 / Math.max(Math.abs(Math.cos(th)), Math.abs(Math.sin(th)));
+        const r = R * (1 + sq * (square * 0.86 - 1)) * (1 + wv * 0.18 * Math.sin(6 * th));
+        const x = Math.cos(th) * r, y = Math.sin(th) * r;
+        k ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
+      }
+      ctx.closePath();
+      const gr = ctx.createRadialGradient(-R * 0.35, -R * 0.4, R * 0.1, 0, 0, R * 1.3);
+      gr.addColorStop(0, "rgba(255,255,255,0.55)"); gr.addColorStop(0.25, accent); gr.addColorStop(1, "rgba(0,0,0,0.35)");
+      ctx.globalAlpha = ease(t / 0.5);
+      ctx.fillStyle = accent; ctx.fill(); ctx.fillStyle = gr; ctx.fill();
+      ctx.restore(); ctx.globalAlpha = 1;
+      ctx.font = `800 ${big * 0.85}px "${font}", Lexend, sans-serif`;
+      wrapText(ctx, s.title ?? "", maxW).slice(0, 2).forEach((l, k) => center(l, H * 0.7 + k * big * 0.95, big * 0.85, fg, 800, ease((t - 0.4) / 0.4)));
+      if (s.text) center(String(s.text).slice(0, 90), H * 0.7 + big * 2, mid, accent, 600, ease((t - 0.8) / 0.4));
     } else {
       // kinetic / split-words / wave — so'zlar birma-bir sakrab chiqadi
       const words = String(s.title ?? "").split(/\s+/).filter(Boolean);

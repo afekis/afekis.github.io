@@ -116,6 +116,37 @@ def key(ob, frame, loc=None, rot=None, scale=None):
         ob.keyframe_insert("scale", frame=frame)
 
 
+
+def morph_blob(mat, x, z, f0, f1, size=1.5, name="morph"):
+    """Shape keys (bpy.types.Key) bilan morf: shar → kub → to'lqinli shakl → shar."""
+    bpy.ops.mesh.primitive_uv_sphere_add(segments=64, ring_count=32, radius=size, location=(x, 0.6, z))
+    ob = bpy.context.active_object
+    ob.name = name
+    ob.data.materials.append(mat)
+    for poly in ob.data.polygons:
+        poly.use_smooth = True
+    ob.shape_key_add(name="Basis", from_mix=False)          # Key.reference_key
+    cube = ob.shape_key_add(name="Kub", from_mix=False)
+    wave = ob.shape_key_add(name="Toʻlqin", from_mix=False)
+    for i, v in enumerate(ob.data.vertices):
+        co = v.co
+        m = max(abs(co.x), abs(co.y), abs(co.z)) or 1.0
+        cube.data[i].co = co * (size / m) * 0.8
+        r = co.length or 1.0
+        th = math.atan2(co.y, co.x)
+        ph = math.acos(max(-1.0, min(1.0, co.z / r)))
+        wave.data[i].co = co * (1 + 0.2 * math.sin(6 * th) * math.sin(4 * ph))
+    ob.data.shape_keys.use_relative = True                   # Key.use_relative
+    n = max(1, f1 - f0)
+    for sk, frames in ((cube, [(0, 0), (0.12, 0), (0.38, 1), (0.55, 0)]), (wave, [(0, 0), (0.5, 0), (0.75, 1), (1.0, 0.25)])):
+        for t, val in frames:
+            sk.value = val
+            sk.keyframe_insert("value", frame=f0 + int(n * t))
+    key(ob, f0, rot=(0, 0, 0))
+    key(ob, f1, rot=(math.radians(20), math.radians(-15), math.radians(220)))
+    return ob
+
+
 def smooth_all():
     for ob in bpy.data.objects:
         ad = ob.animation_data
@@ -247,6 +278,10 @@ def build(spec, workdir):
         vis = str(s.get("visual") or "")
         title = wrap(s.get("title") or "", wrapn)
         zt = -1.6 if has_img else 0.5
+        if vis == "morph" and not has_img:
+            zt = -1.5
+            blob = morph_blob(m_acc, X, 1.05, f0, f0 + n - 1, size=1.1 if portrait else 1.2, name=f"morph{idx}")
+            objs.append(blob)
         if vis == "counter" and s.get("number"):
             num = text_obj(str(s["number"]), fb, tsize * 2.4, 0.18, m_acc, z=zt + 1.4, name=f"num{idx}")
             num.location.x += X
