@@ -20,7 +20,7 @@ export async function completeOnce(step: Step, messages: Msg[], opts: Opts = {})
   if (!p) throw new Error("Noma'lum provayder: " + step.provider);
   const t = withTimeout(opts.timeout ?? 60_000);
   try {
-    const body: Record<string, unknown> = { model: step.model, messages, temperature: opts.temperature ?? 0.7, max_tokens: fitMaxTokens(step.provider, messages, opts.max_tokens ?? 2048), ...(opts.extra ?? {}) };
+    const body: Record<string, unknown> = { model: step.model, messages, temperature: opts.temperature ?? 0.7, max_tokens: fitMaxTokens(step.provider, messages, opts.max_tokens ?? 2048), ...(step.extra ?? {}), ...(opts.extra ?? {}) };
     if (opts.json) body.response_format = { type: "json_object" };
     let txt = "", status = 0;
     for (const key of keysOf(p)) {
@@ -81,6 +81,7 @@ export async function* streamChain(steps: Step[], messages: Msg[], opts: { max_t
     try {
       const extra: Record<string, unknown> = {};
       if (step.provider === "gemini") extra.extra_body = { google: { thinking_config: { include_thoughts: true } } };
+      Object.assign(extra, step.extra ?? {});
       let r: Response | null = null;
       for (const key of keysOf(p)) {
         if (isCool(`${step.provider}:${key.slice(-6)}`)) continue;
@@ -139,7 +140,7 @@ export async function* streamChain(steps: Step[], messages: Msg[], opts: { max_t
       }
       if (!got) throw new Error(`${step.provider}: bo'sh javob`);
       await logGen({ user_id: uid, kind, provider: step.provider, model: step.model, status: "ok", duration_ms: Date.now() - t0 });
-      yield { t: "done", text: acc };
+      yield { t: "done", text: acc, via: { provider: step.provider, model: step.model } };
       return;
     } catch (e) {
       coolDown(`${step.provider}|${step.model}`, errText(e));

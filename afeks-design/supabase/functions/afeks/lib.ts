@@ -24,7 +24,7 @@ export const CORS = {
 export const json = (data: unknown, status = 200) =>
   new Response(JSON.stringify(data), { status, headers: { ...CORS, "Content-Type": "application/json" } });
 
-export type Step = { provider: string; model: string };
+export type Step = { provider: string; model: string; extra?: Record<string, unknown> };
 export const OPENAI_COMPAT: Record<string, { base: string; key: string; headers?: Record<string, string> }> = {
   groq: { base: "https://api.groq.com/openai/v1", key: "GROQ_API_KEY" },
   gemini: { base: "https://generativelanguage.googleapis.com/v1beta/openai", key: "GEMINI_API_KEY" },
@@ -101,14 +101,34 @@ export async function cost(name: string): Promise<number> {
 export const MODEL_NAMES: Record<string, string> = {
   "afeks-2.5": "AFEKS 2.5", "afeks-2.5-flash": "AFEKS 2.5 Flash", "afeks-kod": "AFEKS Kod", "afeks-tarjimon": "AFEKS Tarjimon",
   "afeks-3.1-pro": "AFEKS 3.1 Pro", "afeks-fikr": "AFEKS Fikr", "afeks-3.5-pro": "AFEKS 3.5 Pro",
+  "afeks-luna": "Afeks Luna", "afeks-deepseek": "DeepSeek V4.1 Flash", "afeks-kimi": "Afeks Kimi Pro", "afeks-sonnet": "Afeks Sonnet",
+  "afeks-sol": "Afeks Sol", "afeks-neon": "Afeks Neon", "afeks-opus": "Afeks Opus",
+};
+/** OpenRouter orqali chaqiriladigan premium modellar: asosiy model va bir xabar narxi (ball). */
+export const PREMIUM: Record<string, { or: string; ball: number; extra?: Record<string, unknown> }> = {
+  "afeks-luna": { or: "openai/gpt-6-luna", ball: 1 },
+  "afeks-deepseek": { or: "deepseek/deepseek-v4.1-flash-1017", ball: 1 },
+  "afeks-kimi": { or: "moonshotai/kimi-k3.1-pro", ball: 4 },
+  "afeks-sonnet": { or: "anthropic/claude-sonnet-5.5", ball: 5 },
+  "afeks-sol": { or: "openai/gpt-6.2-sol", ball: 5 },
+  "afeks-neon": { or: "google/gemini-4-neon", ball: 5, extra: { reasoning: { effort: "low" } } },
+  "afeks-opus": { or: "anthropic/claude-opus-5.5", ball: 10 },
 };
 const PLAN_RANK: Record<string, number> = { free: 0, pro: 1, ultra: 2, business: 2 };
-export const MODEL_MIN: Record<string, number> = { "afeks-2.5": 0, "afeks-2.5-flash": 0, "afeks-kod": 0, "afeks-tarjimon": 0, "afeks-3.1-pro": 1, "afeks-fikr": 1, "afeks-3.5-pro": 2 };
+export const MODEL_MIN: Record<string, number> = { "afeks-2.5": 0, "afeks-2.5-flash": 0, "afeks-kod": 0, "afeks-tarjimon": 0, "afeks-3.1-pro": 1, "afeks-fikr": 1, "afeks-3.5-pro": 2,
+  "afeks-luna": 1, "afeks-deepseek": 1, "afeks-kimi": 1, "afeks-sonnet": 1, "afeks-sol": 1, "afeks-neon": 1, "afeks-opus": 2 };
 /** Har model o'z vazifasiga moslangan qo'shimcha ko'rsatma */
 export const MODEL_ROLE: Record<string, string> = {
   "afeks-2.5-flash": "You are the fastest AFEKS model: answer in as few words as fully answer the question; no long intros.",
   "afeks-kod": "You are a senior software engineer. Give working, complete code in fenced blocks with the language tag, then a short explanation of how to run it. Point out bugs and security issues you notice. Prefer standard libraries; mention exact versions when they matter.",
   "afeks-tarjimon": "You are a professional translator and editor (Uzbek Latin/Cyrillic, Russian, English, Chinese, Turkish, Korean). If the user gives text without saying the target language: translate Uzbek→English, anything else→Uzbek (Latin). Keep meaning, tone and formatting; give one best translation, then at most 2 short notes on tricky words. Convert between Uzbek Latin and Cyrillic when asked.",
+  "afeks-luna": "You are a fast everyday assistant: quick answers, short texts, ideas and brief analysis.",
+  "afeks-deepseek": "You are a fast everyday assistant: quick answers, short texts, ideas and brief analysis.",
+  "afeks-kimi": "You are a senior engineer and architect: complex code, algorithms, large analyses and technical plans. Give complete working code and a clear plan.",
+  "afeks-sonnet": "You are an expert writer and editor: natural, human-sounding prose for essays, assignments and edits. Avoid AI clichés, vary sentence length, keep the author's voice (humanizer).",
+  "afeks-sol": "You are a deep-analysis model for large-context tasks: structure the reasoning, compare options, state assumptions.",
+  "afeks-neon": "You are a deep-analysis model for large-context tasks: structure the reasoning, compare options, state assumptions.",
+  "afeks-opus": "You are the most capable model for the hardest, most nuanced analyses. Be rigorous, careful and precise.",
   "afeks-fikr": "You are a careful reasoning model. For math, logic, science and planning: think step by step, check each step, show the key steps briefly in the answer and give a clearly marked final answer. If the problem is ambiguous, state your assumption.",
 };
 export function modelAllowed(model: string, plan: string, role: string) {

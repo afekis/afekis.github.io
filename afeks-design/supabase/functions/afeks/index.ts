@@ -2,7 +2,7 @@
 // Barcha API kalitlar Supabase Secrets / Vault'da. Kodda hech qanday kalit yo'q.
 import {
   db, env, loadSecrets, json, CORS, settings, chain, cost, getUser, profile, reserve, settle, release, limitStatus, type Reservation, logGen,
-  withTimeout, errText, uploadMedia, b64ToBytes, bytesToB64, MODEL_NAMES, MODEL_MIN, MODEL_ROLE, modelAllowed, normModel, OPENAI_COMPAT, baseOf, hasKey, coolDown, isCool, type Step,
+  withTimeout, errText, uploadMedia, b64ToBytes, bytesToB64, MODEL_NAMES, MODEL_MIN, MODEL_ROLE, PREMIUM, modelAllowed, normModel, OPENAI_COMPAT, baseOf, hasKey, coolDown, isCool, clearSettingsCache, type Step,
 } from "./lib.ts";
 import { completeChain, completeOnce, streamChain, parseJsonLoose, type Msg } from "./llm.ts";
 import { webImages } from "./webimages.ts";
@@ -87,7 +87,8 @@ async function routeChat(req: Request, uid: string) {
   const voiceTurn = !!body.voice;
   // Ovozli suhbat xabarlari limitdan yechilmaydi (TZ-25). Takror urinish bitta ish sifatida (idem).
   const idem = body.idem ? String(body.idem).slice(0, 80) : null;
-  const res = voiceTurn ? ({ ok: true } as Reservation) : await reserve(uid, (MODEL_MIN[model] ?? 0) === 0 ? "chat" : "chat_pro", 1, idem ? idem + ":c" : null);
+  const prem = PREMIUM[model];
+  const res = voiceTurn ? ({ ok: true } as Reservation) : await reserve(uid, (MODEL_MIN[model] ?? 0) === 0 ? "chat" : "chat_pro", prem?.ball ?? 1, idem ? idem + ":c" : null);
   if (!res.ok) return limitErr(res);
   if (res.duplicate && res.ok && (res as any).status === "completed") { /* oldingi urinish yakunlangan — qayta hisoblanmaydi */ }
   let webRes: Reservation | undefined;
@@ -144,13 +145,18 @@ async function routeChat(req: Request, uid: string) {
       if (joined) extra.push({ role: "system", content: "Private notes from your agent team (use them, never mention them):\n" + joined });
       send({ t: "status", v: "Javob yozilmoqda…" });
     }
-    let finished = false;
+    let finished = false, usedPremium = !prem;
     for await (const ev of streamChain(steps, [system, ...extra, ...history], { temperature, max_tokens: voice ? 500 : model === "afeks-2.5-flash" ? 1500 : (MODEL_MIN[model] ?? 0) === 0 && model !== "afeks-kod" ? 3000 : 8192 }, uid)) {
       if (ev.t === "switch") continue;
+      if (ev.t === "done") {
+        finished = true;
+        usedPremium = !prem || (ev as any).via?.model === prem.or;
+        // Premium model band bo'lib zaxira javob bersa — halollik uchun aytamiz va faqat 1 ball yechamiz
+        if (prem && !usedPremium) send({ t: "note", v: `${MODEL_NAMES[model]} hozir mavjud emas (balans yoki limit) — javobni zaxira model berdi, 1 ball yechildi.` });
+      }
       send(ev);
-      if (ev.t === "done") finished = true;
     }
-    if (finished) { await settle(res); await settle(webRes); } else { await release(res); await release(webRes); }
+    if (finished) { await settle(res, prem ? (usedPremium ? prem.ball : 1) : undefined); await settle(webRes); } else { await release(res); await release(webRes); }
   });
 }
 
@@ -270,6 +276,29 @@ async function routeImage(req: Request, uid: string) {
   return json({ images: ok, prompt: finalPrompt, requested: n, delivered: ok.length });
 }
 
+/** Lentali rasm: bitta g'oya atrofida bir xil uslubdagi 3–6 kadr rejasi (rasmlar keyin bittadan chiziladi). */
+async function routeImageSeries(req: Request, uid: string) {
+  const body = await req.json();
+  const idea = String(body.prompt ?? "").trim().slice(0, 1500);
+  if (!idea) return json({ error: "G‘oyani yozing" }, 400);
+  const n = Math.min(Math.max(Number(body.count ?? 4), 3), 6);
+  const { count } = await db.from("generations").select("id", { count: "exact", head: true }).eq("user_id", uid).eq("kind", "image_series").gte("created_at", new Date(Date.now() - 3600_000).toISOString());
+  if ((count ?? 0) >= 20) return json({ error: "Bir soatda 20 tagacha lenta rejasi tuzish mumkin." }, 429);
+  const r = await completeChain(await chain("fast"), [
+    { role: "system", content: `You design a consistent image SERIES (story / carousel / banner set) of exactly ${n} frames. Return ONLY JSON:
+{"title":"short Uzbek title","style":"one English paragraph: medium, rendering style, lighting, camera/lens, composition rules — identical for all frames","palette":"5 colors by name + hex","character":"if a recurring person/object/mascot exists: precise English visual description to keep identical in every frame, else empty","frames":[{"caption":"Uzbek caption 3-8 words","prompt":"English prompt for THIS frame only: subject, action, setting, framing; no text in image"}]}
+Frames must follow a clear sequence (story beats or a coherent set), vary framing (wide / medium / close-up), keep the same style, palette and character.${body.style ? " User style preference: " + String(body.style).slice(0, 200) : ""}` },
+    { role: "user", content: idea },
+  ], { json: true, max_tokens: 2500, temperature: 0.7, timeout: 40_000 }, uid, "image_series");
+  let P: any;
+  try { P = parseJsonLoose(r.content); } catch { return json({ error: "Lenta rejasi tuzilmadi, qayta urinib ko‘ring.", retry: true }, 502); }
+  const frames = (P.frames ?? []).slice(0, n).map((f: any) => ({ caption: String(f.caption ?? ""), prompt: String(f.prompt ?? "").slice(0, 600) })).filter((f: any) => f.prompt);
+  if (frames.length < 3) return json({ error: "Lenta rejasi to‘liq chiqmadi, qayta urinib ko‘ring.", retry: true }, 502);
+  await logGen({ user_id: uid, kind: "image_series", status: "ok", prompt: idea });
+  const bible = [P.style, P.palette ? "Color palette: " + P.palette : "", P.character ? "Recurring subject (identical in every frame): " + P.character : ""].filter(Boolean).join(". ");
+  return json({ title: P.title ?? "", bible, frames });
+}
+
 /** Slayd yoki video sahnasi uchun rasm — umumiy galereyaga tushmaydi. */
 async function routeAssetImage(req: Request, uid: string, kind: "slide_image" | "video_asset") {
   const body = await req.json();
@@ -385,7 +414,7 @@ async function routeMotionScript(req: Request, uid: string) {
 ${textMode
   ? `{"title":"...","theme":{"bg":"#hex (to'q)","fg":"#hex","accent":"#hex (yorqin)"},"scenes":[{"visual":"kinetic|counter|list|quote|split-words|logo|wave|chart","title":"2-6 so'zli kuchli sarlavha","text":"1 qisqa gap yoki ro'yxat uchun 3 band '·' bilan","number":"faqat counter uchun: masalan 87%","chart":"faqat chart uchun va faqat foydalanuvchi bergan yoki aniq ma'lum raqamlar bo'lsa: {\\"type\\":\\"bar|line|pie\\",\\"labels\\":[\\"...\\"],\\"values\\":[1,2]}","narration":"diktor matni 1-2 gap","duration":4}]}
 Bu RASMSIZ, faqat matn va grafik animatsiyali (HTML/kinetik tipografiya, Claude motion uslubida) video. Har sahnada visual turini almashtirib turing.`
-  : `{"title":"...","theme":{"bg":"#hex","fg":"#hex","accent":"#hex"},"scenes":[{"title":"katta qisqa sarlavha (2-6 so'z)","text":"1 qisqa gap","narration":"diktor matni 1-2 gap","image_prompt":"English cinematic photo prompt for this scene, no text","animation":"zoom-in|zoom-out|pan-left|pan-right|slide-up|split|kinetic","duration":4}]}`}
+  : `{"title":"...","theme":{"bg":"#hex","fg":"#hex","accent":"#hex"},"scenes":[{"title":"katta qisqa sarlavha (2-6 so'z)","text":"1 qisqa gap","narration":"diktor matni 1-2 gap","image_prompt":"English cinematic photo prompt for this scene, no text","image_query":"2-5 English keywords to find a real photo of this scene's subject","animation":"zoom-in|zoom-out|pan-left|pan-right|slide-up|split|kinetic","duration":4}]}`}
 Til: ${body.language ?? "o'zbek (lotin)"}. Format: ${body.aspect ?? "16:9"}. Uslub: ${body.style ?? "zamonaviy, dinamik"}. Birinchi sahna — kuchli ochilish, oxirgisi — chaqiriq (CTA).
 UMUMIY DAVOMIYLIK aynan ${target} soniya: sahnalar "duration" yig'indisi ${target} ga teng bo'lsin. Diktor matni sahna vaqtiga sig'sin (o'zbekcha ~2.2 so'z/soniya, ya'ni sahna soniyasi × 2 so'zdan oshmasin).
 Diktor matni ravon, tabiiy o'zbek adabiy tilida: g'aliz kalka iboralar yo'q ("Yerli turistlar" emas — "mahalliy sayyohlar"), qisqartmalarni so'z bilan yozing (CO₂ → "karbonat angidrid").
@@ -620,7 +649,7 @@ async function routeVideoPlan(req: Request, uid: string) {
     const r = await completeChain(await chain("afeks-3.1-pro"), [
       { role: "system", content: `You are a film director writing a storyboard for a ${duration}-second AI-generated video made of ${nScenes} connected scenes of 10 seconds; each scene = 2 shots of 5 seconds. The next shot always starts from the LAST FRAME of the previous shot, so motion must continue naturally (no hard cuts unless a scene changes, and even then keep the same characters, wardrobe, location style, colour palette and lighting).
 Return JSON only:
-{"title":"short Uzbek title","bible":"English: characters (age, face, hair, clothes), setting, palette, lighting, camera style — repeated in every shot","keyframe":"English prompt for the very first frame (photo-real still, aspect ${aspect})","scenes":[{"title":"Uzbek scene title","summary":"Uzbek 1 sentence","shots":["English motion prompt for shot 1 (what moves, camera move)","English motion prompt for shot 2 continuing from shot 1"]}]}
+{"title":"short Uzbek title","bible":"English: characters (age, face, hair, clothes), setting, palette, lighting, camera style — repeated in every shot","keyframe":"English prompt for the very first frame (photo-real still, aspect ${aspect})","scenes":[{"title":"Uzbek scene title","summary":"Uzbek 1 sentence","narration":"Uzbek voice-over for this scene, natural spoken language, ~20 words (fits 10 seconds)","shots":["English motion prompt for shot 1 (what moves, camera move)","English motion prompt for shot 2 continuing from shot 1"]}]}
 Exactly ${nScenes} scenes, each with exactly 2 shots. Prompts describe motion and camera (dolly in, pan left, orbit…), not new subjects.` },
       { role: "user", content: prompt + (answers ? "\nClarifications:\n" + answers : "") },
     ], { json: true, max_tokens: 4000, temperature: 0.6, timeout: 45_000 }, uid, "video");
@@ -1383,6 +1412,58 @@ Deno.serve(async (req) => {
           kw: kw.map((k) => ({ k, ids: all.filter((x) => x.id.toLowerCase().includes(k)).map(pick).slice(0, 15) })) });
       }
       if (route === "img-search-test") { const b = await req.json(); return json(await webImages(String(b.q ?? "Registan Samarkand"), 5)); }
+      if (route === "hf-render-deploy") {
+        // Render serverini (Remotion · Blender · Python) foydalanuvchining Hugging Face akkauntida Docker Space qilib ochadi
+        const b = await req.json();
+        const tok = env("HF_TOKEN");
+        const H = { Authorization: `Bearer ${tok}`, "Content-Type": "application/json" };
+        const who = await (await fetch("https://huggingface.co/api/whoami-v2", { headers: H })).json();
+        const user = String(who.name ?? "");
+        if (!user) return json({ error: "HF token ishlamadi", who }, 400);
+        const name = String(b.name ?? "afeks-render");
+        const repo = `${user}/${name}`;
+        const out: Record<string, unknown> = { repo };
+        const cr = await fetch("https://huggingface.co/api/repos/create", { method: "POST", headers: H, body: JSON.stringify({ type: "space", name, sdk: "docker", private: false }) });
+        out.create = `${cr.status} ${(await cr.text()).slice(0, 200)}`;
+        const sha = String(b.sha ?? "main");
+        const base = `https://raw.githubusercontent.com/afekis/afekis.github.io/${sha}/afeks-design/render-server/`;
+        const files = ["Dockerfile", ".dockerignore", "server.py", "blender_scene.py", "python_render.py", "requirements.txt", "remotion/package.json", "remotion/package-lock.json", "remotion/tsconfig.json",
+          "remotion/src/index.ts", "remotion/src/Root.tsx", "remotion/src/AfeksVideo.tsx", "remotion/src/StudyLesson.tsx", "remotion/src/fonts.ts", "remotion/src/player-entry.tsx",
+          "remotion/public/Inter-Regular.otf", "remotion/public/Inter-Bold.otf", "remotion/public/Inter-Black.otf", "remotion/public/FONTS-LICENSE.txt"];
+        const lines: string[] = [JSON.stringify({ key: "header", value: { summary: "AFEKS render serveri (Remotion · Blender · Python)", description: "afeks-design/render-server dan avtomatik" } })];
+        const readme = `---\ntitle: AFEKS Render\nemoji: 🎬\ncolorFrom: green\ncolorTo: gray\nsdk: docker\napp_port: 7860\npinned: false\n---\n\nAFEKS Design uchun motion render serveri: Remotion, Blender (bpy) va Python (MoviePy). Kirish faqat X-Render-Key bilan.\n`;
+        lines.push(JSON.stringify({ key: "file", value: { path: "README.md", content: btoa(unescape(encodeURIComponent(readme))), encoding: "base64" } }));
+        for (const f of files) {
+          const r = await fetch(base + f);
+          if (!r.ok) return json({ ...out, error: `${f} olinmadi: ${r.status}` }, 502);
+          const bytes = new Uint8Array(await r.arrayBuffer());
+          let bin = ""; for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+          lines.push(JSON.stringify({ key: "file", value: { path: f, content: btoa(bin), encoding: "base64" } }));
+        }
+        const cm = await fetch(`https://huggingface.co/api/spaces/${repo}/commit/main`, { method: "POST", headers: { Authorization: `Bearer ${tok}`, "Content-Type": "application/x-ndjson" }, body: lines.join("\n") });
+        out.commit = `${cm.status} ${(await cm.text()).slice(0, 300)}`;
+        if (!cm.ok) return json(out, 502);
+        // Kalit: Space secret + Vault, manzil: app_settings.render_url
+        const key = env("RENDER_KEY") || Array.from(crypto.getRandomValues(new Uint8Array(24))).map((x) => x.toString(16).padStart(2, "0")).join("");
+        const sr = await fetch(`https://huggingface.co/api/spaces/${repo}/secrets`, { method: "POST", headers: H, body: JSON.stringify({ key: "RENDER_KEY", value: key, description: "AFEKS render kaliti" }) });
+        out.secret = sr.status;
+        if (!env("RENDER_KEY")) { const { error } = await db.rpc("afeks_set_secret", { p_name: "RENDER_KEY", p_value: key }); out.vault = error ? error.message : "ok"; }
+        const host = `https://${repo.toLowerCase().replace(/[^a-z0-9/-]/g, "-").replace("/", "-")}.hf.space`;
+        await db.from("app_settings").upsert({ key: "render_url", value: host, updated_at: new Date().toISOString() });
+        clearSettingsCache();
+        out.render_url = host;
+        return json(out);
+      }
+      if (route === "hf-render-status") {
+        const b = await req.json();
+        const tok = env("HF_TOKEN");
+        const r = await fetch(`https://huggingface.co/api/spaces/${b.repo}/runtime`, { headers: { Authorization: `Bearer ${tok}` } });
+        const rt = await r.json().catch(() => ({}));
+        let health: unknown = null;
+        const s0 = await settings();
+        if (s0.render_url && env("RENDER_KEY")) { try { const h = await fetch(`${s0.render_url}/health`, { headers: { "X-Render-Key": env("RENDER_KEY")! }, signal: AbortSignal.timeout(10000) }); health = `${h.status} ${(await h.text()).slice(0, 200)}`; } catch (e) { health = errText(e); } }
+        return json({ runtime: { stage: rt.stage, hardware: rt.hardware?.current, error: rt.errorMessage }, health });
+      }
       if (route === "study-test") return await routeStudy(req, adm!.id);
       if (route === "study-build-test") return await routeStudyBuild(req, adm!.id);
       if (route === "study-grade-test") return await routeStudyGrade(req, adm!.id);
@@ -1414,6 +1495,7 @@ Deno.serve(async (req) => {
     switch (route) {
       case "chat": return await routeChat(req, user.id);
       case "image": return await routeImage(req, user.id);
+      case "image-series": return await routeImageSeries(req, user.id);
       case "slide-image": return await routeAssetImage(req, user.id, "slide_image");
       case "scene-image": return await routeAssetImage(req, user.id, "video_asset");
       case "assign-image": return await routeAssignImage(req, user.id);

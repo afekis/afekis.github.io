@@ -6,6 +6,19 @@ import { renderMotion } from "./motion.js";
 
 const esc = (s) => String(s ?? "");
 
+// Slayd rasmi: avval internetdan real foto (Openverse / Wikimedia / Pexels / Unsplash, litsenziya bilan), topilmasa AI chizadi
+export async function slideImage(deck, s, { source, again } = {}) {
+  const src = source ?? deck.imageSource ?? "web";
+  const used = [...new Set([...(deck.usedImages ?? []), ...(again && s.imageOrigin ? [s.imageOrigin] : [])])];
+  const d = await api("slide-image", {
+    query: src === "ai" ? "" : (s.image_query || s.title || deck.topic || "").slice(0, 90),
+    prompt: `${s.image_prompt || s.title}, ${tplById(deck.template).photo}`, aspect: "16:9", source: src, exclude: used,
+  });
+  s.image = d.url; s.credit = d.credit ?? null; s.imageOrigin = d.origin ?? null; s.imageFailed = false;
+  if (d.origin) deck.usedImages = [...used, d.origin].slice(-60);
+  return d;
+}
+
 // ---------------------------------------------------------------- slayd chizish
 export function renderSlide(deck, s, i, { editable = false, onEdit } = {}) {
   const t = tplById(deck.template);
@@ -45,7 +58,7 @@ export function renderSlide(deck, s, i, { editable = false, onEdit } = {}) {
     class: `gs gs-${t.mode} ${t.dark ? "dark" : "light"} L-${L}`,
     style: { background: tplBackground(t), color: t.fg, "--acc": t.accent, "--card": t.card, "--fg": t.fg, "--hfont": `"${t.font}"` },
     "aria-label": `Slayd ${i + 1}`,
-  }, inner, h("span", { class: "gs-pg" }, `${i + 1}`));
+  }, inner, s.image && s.credit && s.credit.provider !== "AI" ? h("a", { class: "gs-credit", href: s.credit.source_url, target: "_blank", rel: "noopener", title: s.credit.title || "Rasm manbasi" }, `Foto: ${s.credit.author} · ${s.credit.license} · ${s.credit.provider}`) : null, h("span", { class: "gs-pg" }, `${i + 1}`));
 }
 
 // ---------------------------------------------------------------- bosh sahifa
@@ -59,7 +72,7 @@ export async function slidesStudio(deckId) {
     if (data) return editor(wrap, data.data, data);
     toast("Prezentatsiya topilmadi", "bad");
   }
-  const opts = { count: 8, template: "afeks", language: "o‘zbek (lotin)", model: canUse("pro") ? "afeks-3.1-pro" : "afeks-2.5", images: true, web: false, rare: false, audience: "" };
+  const opts = { count: 8, template: "afeks", language: "o‘zbek (lotin)", model: canUse("pro") ? "afeks-3.1-pro" : "afeks-2.5", images: true, imageSource: "web", web: false, rare: false, audience: "" };
   const topic = h("textarea", { class: "gamma-input", rows: "2", placeholder: "Nima haqida prezentatsiya? Masalan: Sun’iy intellekt ta’limda — talabalar uchun" });
   topic.value = sessionStorage.getItem("afeks-slides-topic") ?? "";
   sessionStorage.removeItem("afeks-slides-topic");
@@ -70,7 +83,7 @@ export async function slidesStudio(deckId) {
   const toggle = (key, label, hint) => h("label", { class: "tool-toggle" + (opts[key] ? " on" : ""), title: hint, onclick: (e) => { e.preventDefault(); opts[key] = !opts[key]; e.currentTarget.classList.toggle("on", opts[key]); updCost(); } }, h("span", {}, label));
   const go = async () => {
     if (!topic.value.trim()) return topic.focus();
-    const deck = { title: "", subtitle: "", template: opts.template, slides: [], topic: topic.value.trim(), images: opts.images };
+    const deck = { title: "", subtitle: "", template: opts.template, slides: [], topic: topic.value.trim(), images: opts.images, imageSource: opts.imageSource };
     wrap.innerHTML = "";
     await build(wrap, deck, opts);
   };
@@ -78,14 +91,15 @@ export async function slidesStudio(deckId) {
   wrap.append(
     h("div", { class: "gamma-hero" },
       h("h1", {}, "Prezentatsiya yarating"),
-      h("p", { class: "muted" }, "Mavzuni yozing — slaydlar ko‘z oldingizda paydo bo‘ladi, rasmlar mavzuga mos chiziladi."),
+      h("p", { class: "muted" }, "Mavzuni yozing — slaydlar lenta bo‘lib ko‘z oldingizda paydo bo‘ladi. Rasmlar internetdan yuqori sifatda (litsenziyasi bilan) olinadi yoki AI chizadi."),
       h("div", { class: "gamma-box" }, topic,
         h("div", { class: "row", style: { gap: "8px" } },
           h("select", { class: "pill-sel", "aria-label": "Slaydlar soni", onchange: (e) => { opts.count = +e.target.value; updCost(); } }, [5, 6, 8, 10, 12, 15].map((n) => h("option", { value: n, selected: n === opts.count }, `${n} slayd`))),
           h("select", { class: "pill-sel", "aria-label": "Til", onchange: (e) => (opts.language = e.target.value) }, ["o‘zbek (lotin)", "o‘zbek (kirill)", "rus", "ingliz"].map((l) => h("option", {}, l))),
           h("select", { class: "pill-sel", "aria-label": "Model", onchange: (e) => (opts.model = e.target.value) }, MODELS.map((m) => h("option", { value: m.id, selected: m.id === opts.model, disabled: !canUse(m.plan) }, m.name + (canUse(m.plan) ? "" : " 🔒")))),
           h("button", { class: "pill-sel", type: "button", onclick: () => pickTemplate(opts.template, (id) => { opts.template = id; tplName.textContent = tplById(id).name; }) }, icon("slides"), "Shablon: ", tplName),
-          toggle("images", "AI rasmlar", "Har slaydga mavzuga mos rasm"),
+          h("select", { class: "pill-sel", "aria-label": "Rasmlar", title: "Rasmlar qayerdan olinsin", onchange: (e) => { opts.imageSource = e.target.value; opts.images = e.target.value !== "none"; } },
+            [["web", "Rasmlar: internetdan (tez, real foto)"], ["ai", "Rasmlar: AI chizadi"], ["none", "Rasmsiz"]].map(([v, l]) => h("option", { value: v, selected: v === opts.imageSource }, l))),
           toggle("web", "Internetdan faktlar", "Bing va Vikipediyadan haqiqiy faktlar"),
           toggle("rare", "Kam ma’lum faktlar", "Hech kim eshitmagan qiziqarli ma’lumotlar"),
           h("span", { class: "spacer" }), costEl,
@@ -123,11 +137,11 @@ async function build(wrap, deck, opts) {
   const imgQueue = [];
   let running = 0, done = false, saved = null;
   const pumpImages = () => {
-    while (running < 3 && imgQueue.length) {
+    while (running < (deck.imageSource === "ai" ? 2 : 4) && imgQueue.length) {
       const { s, i } = imgQueue.shift();
       running++;
-      api("slide-image", { prompt: `${s.image_prompt || s.title}, ${tplById(deck.template).photo}`, aspect: "16:9" })
-        .then((d) => { s.image = d.url; const el = stream.children[i]; if (el) el.replaceWith(slideWrap(i)); })
+      slideImage(deck, s)
+        .then(() => { const el = stream.children[i]; if (el) el.replaceWith(slideWrap(i)); })
         .catch(() => { s.imageFailed = true; const el = stream.children[i]; if (el) el.replaceWith(slideWrap(i)); })
         .finally(() => { running--; pumpImages(); if (done && !running && !imgQueue.length) finish(); });
     }
@@ -186,11 +200,22 @@ function editor(wrap, deck, row) {
         h("select", { class: "pill-sel sm", "aria-label": "Maket", onchange: (e) => { s.layout = e.target.value; draw(); autosave(); } },
           [["cover", "Muqova"], ["split", "Matn + rasm"], ["split-left", "Rasm + matn"], ["full", "To‘liq rasm"], ["cards", "Kartalar"], ["stats", "Raqamlar"], ["quote", "Iqtibos"], ["timeline", "Bosqichlar"], ["text", "Faqat matn"], ["closing", "Yakun"]]
             .map(([v, l]) => h("option", { value: v, selected: (s.layout ?? "split") === v }, l))),
-        h("button", { class: "icon-btn sm", type: "button", title: "Rasmni qayta chizish", "aria-label": "Rasmni qayta chizish", onclick: async (e) => {
+        h("button", { class: "icon-btn sm", type: "button", title: "Boshqa rasm (internetdan)", "aria-label": "Boshqa rasm internetdan", onclick: async (e) => {
           const b = e.currentTarget; b.disabled = true;
-          try { const d = await api("slide-image", { prompt: `${s.image_prompt || s.title}, ${tplById(deck.template).photo}`, aspect: "16:9" }); s.image = d.url; draw(); autosave(); }
-          catch (er) { needCredits(er); b.disabled = false; }
+          try { await slideImage(deck, s, { source: "web", again: true }); draw(); autosave(); }
+          catch (er) { toast(er.message, "bad"); b.disabled = false; }
         } }, icon("refresh")),
+        h("button", { class: "icon-btn sm", type: "button", title: "Rasmni AI bilan chizish", "aria-label": "Rasmni AI bilan chizish", onclick: async (e) => {
+          const b = e.currentTarget; b.disabled = true;
+          try { await slideImage(deck, s, { source: "ai" }); draw(); autosave(); }
+          catch (er) { needCredits(er); b.disabled = false; }
+        } }, icon("image")),
+        h("button", { class: "icon-btn sm", type: "button", title: "Rasm qidirish so‘zi", "aria-label": "Rasm qidirish so‘zi", onclick: async () => {
+          const q = prompt("Rasm qidiruv so‘zi (inglizcha yaxshiroq topadi):", s.image_query || s.title || "");
+          if (!q) return;
+          s.image_query = q;
+          try { await slideImage(deck, s, { source: "web", again: true }); draw(); autosave(); } catch (er) { toast(er.message, "bad"); }
+        } }, icon("search")),
         h("button", { class: "icon-btn sm", type: "button", title: "Yuqoriga", "aria-label": "Yuqoriga", onclick: () => { if (i > 0) { [deck.slides[i - 1], deck.slides[i]] = [deck.slides[i], deck.slides[i - 1]]; draw(); autosave(); } } }, icon("left")),
         h("button", { class: "icon-btn sm", type: "button", title: "Pastga", "aria-label": "Pastga", onclick: () => { if (i < deck.slides.length - 1) { [deck.slides[i + 1], deck.slides[i]] = [deck.slides[i], deck.slides[i + 1]]; draw(); autosave(); } } }, icon("right")),
         h("button", { class: "icon-btn sm", type: "button", title: "Diktor matni", "aria-label": "Diktor matni", onclick: () => {
@@ -211,6 +236,7 @@ function editor(wrap, deck, row) {
       h("button", { class: "btn", type: "button", onclick: () => pickTemplate(deck.template, (id) => { deck.template = id; draw(); autosave(); }) }, icon("slides"), "Shablon"),
       shareBtn,
       h("button", { class: "btn", type: "button", onclick: () => printDeck(deck) }, icon("download"), "PDF"),
+      h("button", { class: "btn", type: "button", onclick: (e) => exportPptx(deck, e.currentTarget) }, icon("download"), "PPTX"),
       h("button", { class: "btn", type: "button", onclick: () => motionFromDeck(deck) }, icon("video"), "Video"),
       h("button", { class: "btn primary", type: "button", onclick: () => present(deck, 0) }, icon("play"), "Taqdimot")),
     deck.sources?.length ? h("details", { class: "deck-src" }, h("summary", {}, `Manbalar (${deck.sources.length})`), h("div", { class: "src-list" }, deck.sources.map((s, i) => h("a", { href: s.url, target: "_blank", rel: "noopener" }, h("b", {}, `[${i + 1}]`), h("span", {}, s.title))))) : null,
@@ -345,4 +371,53 @@ export async function publicDeck(shareId) {
     h("div", { class: "deck-bar" }, logo("#/"), h("b", { class: "grow", style: { fontSize: "17px" } }, data.title), h("button", { class: "btn primary", type: "button", onclick: () => present(deck, 0) }, icon("play"), "Taqdimot"),
       h("a", { class: "btn", href: "#/login?signup=1" }, "O‘zingiz yarating")),
     h("div", { class: "gs-stream" }, deck.slides.map((s, i) => h("div", { class: "gs-wrap" }, renderSlide(deck, s, i))))));
+}
+
+
+// ---------------------------------------------------------------- PowerPoint (.pptx) eksport — brauzerda, PptxGenJS bilan
+async function exportPptx(deck, btn) {
+  btn.disabled = true;
+  toast("PowerPoint fayli tayyorlanmoqda…");
+  try {
+    const { default: PptxGenJS } = await import("https://esm.sh/pptxgenjs@4.0.1");
+    const t = tplById(deck.template);
+    const col = (c, d) => (/^#[0-9a-f]{6}$/i.test(String(c)) ? String(c).slice(1) : d);
+    const bg = col(t.bg ?? t.card, "0B0F0D"), fg = col(t.fg, "FFFFFF"), acc = col(t.accent, "2BD563");
+    const pptx = new PptxGenJS();
+    pptx.layout = "LAYOUT_WIDE"; // 13.33 x 7.5 dyuym (16:9)
+    pptx.title = deck.title || deck.topic || "AFEKS prezentatsiya";
+    const toData = async (url) => {
+      const r = await fetch(url);
+      const b = await r.blob();
+      return await new Promise((ok) => { const fr = new FileReader(); fr.onload = () => ok(fr.result); fr.readAsDataURL(b); });
+    };
+    for (const s of deck.slides) {
+      const sl = pptx.addSlide();
+      sl.background = { color: bg };
+      const L = s.layout ?? "split";
+      const hasImg = !!s.image;
+      const fullImg = hasImg && ["cover", "full", "quote", "closing"].includes(L);
+      if (hasImg) {
+        try {
+          const data = await toData(s.image);
+          if (fullImg) { sl.addImage({ data, x: 0, y: 0, w: 13.33, h: 7.5, sizing: { type: "cover", w: 13.33, h: 7.5 } }); sl.addShape(pptx.ShapeType.rect, { x: 0, y: 0, w: 13.33, h: 7.5, fill: { color: "000000", transparency: 45 } }); }
+          else sl.addImage({ data, x: 7.1, y: 0.6, w: 5.7, h: 6.3, rounding: true, sizing: { type: "cover", w: 5.7, h: 6.3 } });
+        } catch { /* rasm yuklanmasa matn qoladi */ }
+      }
+      const tw = hasImg && !fullImg ? 6.2 : 12.2;
+      const tc = fullImg ? "FFFFFF" : fg;
+      sl.addText(s.title || "", { x: 0.6, y: fullImg ? 2.4 : 0.6, w: tw, h: 1.3, fontSize: L === "cover" ? 40 : 30, bold: true, color: tc, fontFace: "Arial", valign: "top", fit: "shrink" });
+      if (s.subtitle) sl.addText(s.subtitle, { x: 0.6, y: fullImg ? 3.8 : 1.9, w: tw, h: 0.7, fontSize: 16, color: tc, fontFace: "Arial", fit: "shrink" });
+      const items = s.cards?.length ? s.cards.map((c) => `${c.title}${c.text ? " — " + c.text : ""}`) : s.stats?.length ? s.stats.map((x) => `${x.value} — ${x.label}`) : (s.bullets ?? []);
+      if (L === "quote" && (s.quote || s.title)) sl.addText(`“${s.quote || s.title}”`, { x: 1, y: 2.2, w: 11.3, h: 3, fontSize: 28, italic: true, color: "FFFFFF", align: "center", fontFace: "Arial" });
+      else if (items.length) sl.addText(items.map((x) => ({ text: String(x), options: { bullet: { code: "25CF" }, breakLine: true } })), { x: 0.6, y: fullImg ? 4.6 : 2.7, w: tw, h: fullImg ? 2.4 : 4.3, fontSize: 18, color: tc, fontFace: "Arial", valign: "top", paraSpaceAfter: 8, fit: "shrink" });
+      sl.addShape(pptx.ShapeType.rect, { x: 0.6, y: fullImg ? 2.25 : 0.45, w: 1.1, h: 0.08, fill: { color: acc } });
+      if (s.credit && s.credit.provider !== "AI") sl.addText(`Foto: ${s.credit.author} · ${s.credit.license} · ${s.credit.provider}`, { x: 0.6, y: 7.05, w: 12, h: 0.3, fontSize: 9, color: tc, transparency: 30, fontFace: "Arial" });
+      if (s.narration) sl.addNotes(s.narration);
+    }
+    const name = (deck.title || deck.topic || "afeks-prezentatsiya").replace(/[\\/:*?"<>|]+/g, " ").trim().slice(0, 60) || "afeks-prezentatsiya";
+    await pptx.writeFile({ fileName: `${name}.pptx` });
+    toast("PPTX yuklab olindi.");
+  } catch (e) { toast("PPTX tayyorlanmadi: " + e.message, "bad"); }
+  finally { btn.disabled = false; }
 }

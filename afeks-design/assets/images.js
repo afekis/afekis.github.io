@@ -52,7 +52,7 @@ function masonry(items, onChange) {
 
 export async function imageStudio() {
   const view = shell("image", "Rasmlar");
-  const opts = { aspect: "1:1", count: 2, style: "", enhance: true, public: !!state.settings.autoPublic };
+  const opts = { aspect: "1:1", count: 2, style: "", enhance: true, public: !!state.settings.autoPublic, series: false, frames: 4 };
   const prompt = h("textarea", { class: "gamma-input", rows: "2", placeholder: "Nimani chizamiz? Har qanday tilda yozing…" });
   const out = h("div", { class: "img-out" });
   const feed = h("div", {});
@@ -78,9 +78,42 @@ export async function imageStudio() {
   const drawTabs = () => tabs.replaceChildren(...[["explore", "Ilhom lentasi"], ["mine", "Mening rasmlarim"]].map(([v, l]) => h("button", { type: "button", class: v === tab ? "on" : "", onclick: () => { tab = v; drawTabs(); loadFeed(); } }, l)));
   drawTabs();
 
+  // Lentali rasm: bitta g'oya → bir xil uslubdagi ketma-ket kadrlar
+  const runSeries = async () => {
+    btn.disabled = true;
+    const strip = h("div", { class: "series-strip" });
+    const head = h("div", { class: "series-head" }, h("div", { class: "spinner" }), h("span", {}, "Lenta rejasi tuzilmoqda: umumiy uslub, palitra va kadrlar…"));
+    out.replaceChildren(h("div", { class: "series" }, head, strip));
+    try {
+      const plan = await api("image-series", { prompt: prompt.value, count: opts.frames, style: opts.style });
+      head.replaceChildren(h("b", {}, plan.title || "Rasm lentasi"), h("small", { class: "muted" }, ` · ${plan.frames.length} kadr · bir xil uslub`));
+      const cells = plan.frames.map((f, i) => {
+        const c = h("figure", { class: "series-cell", style: { aspectRatio: opts.aspect.replace(":", "/") } }, h("div", { class: "m-item skel" }), h("figcaption", {}, `${i + 1}. ${f.caption}`));
+        strip.append(c); return c;
+      });
+      const got = [];
+      for (let i = 0; i < plan.frames.length; i++) {
+        const f = plan.frames[i];
+        try {
+          const d = await api("image", { prompt: `${f.prompt}. ${plan.bible}`, aspect: opts.aspect, count: 1, enhance: false, public: opts.public, idem: crypto.randomUUID() });
+          const url = d.images[0].url;
+          got.push({ id: d.images[0].id, user_id: state.user.id, result_url: url, prompt: f.caption, created_at: new Date().toISOString() });
+          cells[i].replaceChildren(h("button", { type: "button", class: "m-item", onclick: () => lightbox(got.find((g) => g.result_url === url), got, loadFeed) }, h("img", { src: url, alt: f.caption, loading: "lazy" })), h("figcaption", {}, `${i + 1}. ${f.caption}`));
+        } catch (err) {
+          cells[i].replaceChildren(h("div", { class: "m-item noimg" }, h("small", {}, err.message)), h("figcaption", {}, `${i + 1}. ${f.caption}`));
+          if (["limit_h6", "limit_d7", "plan"].includes(err.code)) { needCredits(err); break; }
+          if (/kvota|band/i.test(err.message)) { toast(err.message, "bad"); break; }
+        }
+      }
+      if (got.length) loadFeed();
+    } catch (err) { out.replaceChildren(h("div", { class: "notice bad" }, err.message)); needCredits(err); }
+    finally { btn.disabled = false; refreshLeft().then(updCost); }
+  };
+
   const form = h("form", { class: "gamma-box", onsubmit: async (e) => {
     e.preventDefault();
     if (!prompt.value.trim()) return prompt.focus();
+    if (opts.series) return runSeries();
     btn.disabled = true;
     out.replaceChildren(h("div", { class: "masonry" }, Array.from({ length: opts.count }, () => h("div", { class: "m-item skel", style: { aspectRatio: opts.aspect.replace(":", "/") } }))));
     try {
@@ -92,7 +125,9 @@ export async function imageStudio() {
     finally { btn.disabled = false; refreshLeft().then(updCost); }
   } }, prompt,
     h("div", { class: "row", style: { gap: "8px" } },
-      pill(STYLES, "style", "Uslub"), pill(ASPECTS, "aspect", "O‘lcham"), pill([[1, "1 ta"], [2, "2 ta"], [3, "3 ta"], [4, "4 ta"]], "count", "Soni", updCost),
+      pill(STYLES, "style", "Uslub"), pill(ASPECTS, "aspect", "O‘lcham"),
+      h("select", { class: "pill-sel", "aria-label": "Rejim", onchange: (e) => { const v = e.target.value; opts.series = v.startsWith("s"); if (opts.series) opts.frames = +v.slice(1); else opts.count = +v; costLabel.textContent = opts.series ? `lenta · ${opts.frames} kadr` : ""; if (!opts.series) updCost(); } },
+        [["1", "1 ta rasm"], ["2", "2 ta rasm"], ["3", "3 ta rasm"], ["4", "4 ta rasm"], ["s4", "Lenta · 4 kadr"], ["s5", "Lenta · 5 kadr"], ["s6", "Lenta · 6 kadr"]].map(([v, l]) => h("option", { value: v, selected: v === String(opts.count) }, l))),
       enhTog, pubTog, h("span", { class: "spacer" }), btn));
   prompt.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); form.requestSubmit(); } });
   const remix = (e) => { prompt.value = e.detail ?? ""; prompt.focus(); view.scrollTop = 0; };

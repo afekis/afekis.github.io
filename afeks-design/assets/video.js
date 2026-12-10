@@ -136,7 +136,10 @@ function storyboard(root, script, opts) {
     pending++; upd();
     card.querySelector(".sc-img").classList.add("loading");
     try {
-      const d = await api("scene-image", { prompt: `${s.image_prompt || s.title}, ${opts.style}, cinematic, no text`, aspect: opts.aspect });
+      // Avval internetdan real foto (tez, GPU kvotasiga bog'liq emas), topilmasa AI chizadi
+      const q = s.image_query || String(s.image_prompt || s.title || "").split(/[,.;]/)[0].split(/\s+/).slice(0, 6).join(" ");
+      const d = await api("scene-image", { query: opts.imgSource === "ai" ? "" : q, prompt: `${s.image_prompt || s.title}, ${opts.style}, cinematic, no text`, aspect: opts.aspect, exclude: scenes.map((x) => x.imageOrigin).filter(Boolean) });
+      s.imageOrigin = d.origin ?? null; s.credit = d.credit ?? null;
       s.image = d.url;
       const im = card.querySelector(".sc-img"); im.style.backgroundImage = `url("${d.url}")`; im.classList.remove("loading");
     } catch (e) {
@@ -303,19 +306,29 @@ async function frameToUrl(v) {
 }
 
 /** Kliplarni ketma-ket canvasga chizib, aynan total soniyalik fayl yozadi (±0,1 s). */
-async function stitch(clips, slot, aspect, onProgress) {
+async function stitch(clips, slot, aspect, onProgress, audioBlob = null) {
   const [W, H] = aspect === "9:16" ? [720, 1280] : aspect === "1:1" ? [960, 960] : [1280, 720];
   const c = h("canvas", { width: W, height: H });
   const ctx = c.getContext("2d");
   const stream = c.captureStream(30);
-  const mime = ["video/mp4;codecs=avc1", "video/mp4", "video/webm;codecs=vp9", "video/webm"].find((t) => MediaRecorder.isTypeSupported(t));
-  const rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 7_000_000 });
+  // Diktor ovozi (ixtiyoriy): WAV ni video bilan bir vaqtda ijro etib, yozuvga qo'shamiz
+  let ac = null, src = null;
+  if (audioBlob) {
+    ac = new AudioContext();
+    const buf = await ac.decodeAudioData(await audioBlob.arrayBuffer());
+    const dest = ac.createMediaStreamDestination();
+    src = ac.createBufferSource(); src.buffer = buf; src.connect(dest);
+    dest.stream.getAudioTracks().forEach((t) => stream.addTrack(t));
+  }
+  const mime = (audioBlob ? ["video/mp4;codecs=avc1,mp4a.40.2", "video/webm;codecs=vp9,opus", "video/webm"] : ["video/mp4;codecs=avc1", "video/mp4", "video/webm;codecs=vp9", "video/webm"]).find((t) => MediaRecorder.isTypeSupported(t));
+  const rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 7_000_000, audioBitsPerSecond: 160_000 });
   const chunks = [];
   rec.ondataavailable = (e) => e.data.size && chunks.push(e.data);
   const vids = await Promise.all(clips.map((u) => new Promise((res, rej) => { const v = h("video", { crossOrigin: "anonymous", muted: true, playsInline: true, preload: "auto" }); v.src = u; v.oncanplaythrough = () => res(v); v.onerror = () => rej(new Error("klip yuklanmadi")); })));
   rec.start(250);
   const total = slot * vids.length;
   const t0 = performance.now();
+  src?.start();
   for (let i = 0; i < vids.length; i++) {
     const v = vids[i];
     v.playbackRate = Math.max(0.5, Math.min(1.5, v.duration / slot));
@@ -335,8 +348,10 @@ async function stitch(clips, slot, aspect, onProgress) {
       draw();
     });
   }
+  try { src?.stop(); } catch { /* tugagan */ }
   rec.stop();
   await new Promise((r) => (rec.onstop = r));
+  ac?.close?.();
   const blob = new Blob(chunks, { type: mime.split(";")[0] });
   return { blob, ext: mime.includes("mp4") ? "mp4" : "webm", seconds: (performance.now() - t0) / 1000 };
 }
@@ -414,12 +429,13 @@ async function runJob(out, jobId, gal) {
     stage.textContent = `Bekor qilindi. Sarflandi: ${r.used_seconds ?? 0} soniya; qolgan rezerv qaytarildi.`;
   } }, icon("x"), "Bekor qilish");
   const goBtn = h("button", { class: "btn primary", type: "button" }, icon("bolt"), approved ? "Davom ettirish" : "Storyboardni tasdiqlash va yaratish");
+  const voiceOn = h("input", { type: "checkbox", checked: true, "aria-label": "Diktor ovozi" });
   out.replaceChildren(h("div", { class: "card col" },
     h("div", { class: "row" }, h("b", { class: "grow", style: { fontSize: "18px" } }, plan.title ?? "Storyboard"), h("small", { class: "muted" }, `${job.total_units} s · ${shots.length} kadr × ${slot} s · ${job.data.aspect}`)),
     plan.bible ? h("details", {}, h("summary", { class: "muted" }, "Izchillik qoidalari (personaj, joy, rang)"), h("p", { class: "muted", style: { fontSize: "13px" } }, plan.bible)) : null,
     h("div", { class: "story-grid" }, cards.map((c) => c.el)),
     h("div", { class: "bar" }, bar), stage,
-    h("div", { class: "row" }, goBtn, cancelBtn)));
+    h("div", { class: "row", style: { flexWrap: "wrap" } }, goBtn, cancelBtn, h("label", { class: "row", style: { gap: "6px", fontSize: "14px" }, title: "Sozlamalar → Ovoz bo‘limidagi ovoz (klon ovozingiz bo‘lsa — o‘sha) ishlatiladi" }, voiceOn, "Diktor ovozi bilan (lentali video)"))));
 
   const genShot = async (i) => {
     const c = cards[i];
@@ -475,7 +491,18 @@ async function runJob(out, jobId, gal) {
     if (cancelled) return;
     stage.textContent = "Montaj: kadrlar aniq uzunlikda birlashtirilmoqda…";
     try {
-      const r = await stitch(shots.map((x) => x.url), slot, job.data.aspect, (p) => (bar.style.width = Math.round(85 + p * 13) + "%"));
+      let audio = null;
+      if (voiceOn.checked) {
+        // Har sahna (2 kadr) uchun diktor matni — tanlangan ovoz yoki o'z klon ovozingiz bilan
+        const sc = (plan.scenes ?? []).map((x) => ({ narration: x.narration || x.summary || x.title, duration: slot * (x.shots?.length || 2) }));
+        try {
+          const nt = await narrationTrack({ scenes: sc, voice: state.settings.voice, onProgress: (p, l) => (stage.textContent = l) });
+          audio = nt.blob;
+          if (nt.missed) toast(`${nt.missed} ta sahnaga ovoz tayyorlanmadi — ular ovozsiz.`);
+        } catch (e) { toast("Diktor ovozi tayyorlanmadi — video ovozsiz yig‘iladi."); }
+        stage.textContent = "Montaj: kadrlar va ovoz birlashtirilmoqda…";
+      }
+      const r = await stitch(shots.map((x) => x.url), slot, job.data.aspect, (p) => (bar.style.width = Math.round(85 + p * 13) + "%"), audio);
       stage.textContent = "Saqlanmoqda…";
       const path = `${state.user.id}/videos/${Date.now()}.${r.ext}`;
       const up = await sb.storage.from("media").upload(path, r.blob, { contentType: r.blob.type });

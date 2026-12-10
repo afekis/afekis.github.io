@@ -20,6 +20,14 @@ export const MODELS = [
   { id: "afeks-kod", name: "AFEKS Kod", d: "Dasturlash: to‘liq kod va xatolarni topish", plan: "free" },
   { id: "afeks-tarjimon", name: "AFEKS Tarjimon", d: "Tarjima va tahrir: o‘zbek, rus, ingliz, xitoy…", plan: "free" },
   { id: "afeks-fikr", name: "AFEKS Fikr", d: "Matematika va mantiq: qadamma-qadam yechim", plan: "pro" },
+  // Premium (OpenRouter) — har xabar ball oladi
+  { id: "afeks-luna", name: "Afeks Luna", d: "Tezkor: savol-javob, qisqa matn, g‘oya", plan: "pro", ball: 1 },
+  { id: "afeks-deepseek", name: "DeepSeek V4.1 Flash", d: "Tezkor va arzon: kundalik vazifalar", plan: "pro", ball: 1 },
+  { id: "afeks-kimi", name: "Afeks Kimi Pro", d: "Murakkab kod, algoritm, texnik reja", plan: "pro", ball: 4 },
+  { id: "afeks-sonnet", name: "Afeks Sonnet", d: "Tabiiy matn, esse, tahrir, Humanizer", plan: "pro", ball: 5 },
+  { id: "afeks-sol", name: "Afeks Sol", d: "Chuqur tahlil, katta kontekst", plan: "pro", ball: 5 },
+  { id: "afeks-neon", name: "Afeks Neon", d: "Chuqur tahlil (Gemini 4), katta hujjatlar", plan: "pro", ball: 5 },
+  { id: "afeks-opus", name: "Afeks Opus", d: "Eng og‘ir va nozik tahlillar", plan: "ultra", ball: 10 },
 ];
 /** Tanlash ro'yxatida tarif bo'yicha tartib */
 export const MODELS_SORTED = () => [...MODELS].sort((a, b) => ({ free: 0, pro: 1, ultra: 2 }[a.plan] - { free: 0, pro: 1, ultra: 2 }[b.plan]));

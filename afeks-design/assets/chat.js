@@ -24,7 +24,7 @@ function modelButton() {
           if (!ok) return upgradeModal(m);
           await saveSettings({ model: m.id }); btn.replaceWith(modelButton());
         } },
-          h("span", { class: "model-pick" }, h("b", {}, m.name, locked ? h("span", { class: "plan-badge plan-" + m.plan, style: { marginLeft: "8px" } }, m.plan === "ultra" ? "Ultra" : "Pro") : null), h("small", {}, m.d)),
+          h("span", { class: "model-pick" }, h("b", {}, m.name, m.ball ? h("span", { class: "ball-badge", title: "Bir xabar narxi" }, `${m.ball} ball`) : null, locked ? h("span", { class: "plan-badge plan-" + m.plan, style: { marginLeft: "8px" } }, m.plan === "ultra" ? "Ultra" : "Pro") : null), h("small", {}, m.d)),
           locked ? h("span", { class: "lock", title: "Tarifni oshiring" }, icon("lock")) : state.settings.model === m.id ? icon("check") : null);
       }));
     document.body.append(menu);
@@ -270,6 +270,7 @@ export async function chatView(id = null, query = "") {
         if (ev.t === "start") { modelLabel = ev.model; bubble.status("Javob berilmoqda…"); }
         else if (ev.t === "think") { bubble.think(ev.v); if (near()) scroll(); }
         else if (ev.t === "status") bubble.status(ev.v);
+        else if (ev.t === "note") toast(ev.v);
         else if (ev.t === "sources") { sources = ev.sources; bubble.sources(Object.assign(ev.sources, { checked: ev.checked })); }
         else if (ev.t === "delta") { text += ev.v; speaker?.push(ev.v); bubble.set(text); if (near()) scroll(); }
         else if (ev.t === "error") throw new Error(ev.error);
