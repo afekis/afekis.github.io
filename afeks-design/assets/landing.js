@@ -126,8 +126,12 @@ export async function login(query = "") {
   // ---------- Google (GIS) ----------
   const gHost = h("div", { class: "gis-host" });
   const gFallback = h("button", { class: "oauth", type: "button", onclick: () => showErr("Google oynasi ochilmadi. Brauzeringizda uchinchi tomon cookie’lari yoki reklama bloklagich Google’ni to‘sayotgan bo‘lishi mumkin.") }, h("span", { html: GSVG }), "Google orqali davom etish");
-  const googleBox = h("div", { class: "gis-wrap" }, gFallback, gHost);
-  if (clientId) loadGis().then(() => {
+  // Ilova (Android/iPhone) ichida Google o'z xavfsizlik qoidasi bo'yicha WebView'da kirishni bloklaydi — email/telefon taklif qilinadi
+  const inApp = /AFEKSApp\//.test(navigator.userAgent);
+  const googleBox = inApp
+    ? h("p", { class: "muted", style: { fontSize: "13px", margin: 0 } }, "Ilovada Google orqali kirish ishlamaydi (Google qoidasi). Google’da ishlatgan email bilan kodli kirishni tanlang yoki telefon orqali kiring.")
+    : h("div", { class: "gis-wrap" }, gFallback, gHost);
+  if (clientId && !inApp) loadGis().then(() => {
     window.google.accounts.id.initialize({
       client_id: clientId, ux_mode: "popup", auto_select: false, cancel_on_tap_outside: true, use_fedcm_for_prompt: true,
       callback: async ({ credential }) => {

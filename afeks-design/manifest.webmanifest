@@ -1,0 +1,15 @@
+{
+  "name": "AFEKS Design",
+  "short_name": "AFEKS",
+  "description": "AI studiya: chat, rasm, video, slayd, ilmiy ish va Study",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#0B0F0D",
+  "theme_color": "#0B0F0D",
+  "lang": "uz",
+  "icons": [
+    { "src": "./assets/brand/mark-256.png", "sizes": "256x256", "type": "image/png" },
+    { "src": "./assets/brand/mark-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" }
+  ]
+}

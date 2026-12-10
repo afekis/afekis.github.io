@@ -1,0 +1,138 @@
+# AFEKS Design — Android (APK) va iPhone ilovalarini avtomatik yig'adi.
+# Natija: Releases bo'limida "mobile-v…" relizi (APK + iOS fayllari) va Actions artefaktlari.
+name: AFEKS mobil ilova
+
+on:
+  push:
+    branches: [main, master]
+    paths: ["afeks-design/mobile/**", ".github/workflows/afeks-mobile.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: afeks-mobile
+  cancel-in-progress: true
+
+env:
+  EXPO_NO_TELEMETRY: "1"
+  CI: "1"
+
+jobs:
+  android:
+    name: Android APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      HAS_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
+    defaults:
+      run:
+        working-directory: afeks-design/mobile
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: afeks-design/mobile/package-lock.json
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+      - run: npm ci
+      - run: npx expo prebuild -p android --no-install
+      - name: Release imzosi (ixtiyoriy — Play Market uchun)
+        if: ${{ env.HAS_KEYSTORE == 'true' }}
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          echo "$KEYSTORE_B64" | base64 -d > android/app/afeks-release.jks
+          cat >> android/gradle.properties <<PROPS
+          AFEKS_STORE_FILE=afeks-release.jks
+          AFEKS_KEY_ALIAS=$KEY_ALIAS
+          AFEKS_STORE_PASSWORD=$KEY_PASS
+          AFEKS_KEY_PASSWORD=$KEY_PASS
+          PROPS
+          python3 - <<'PY'
+          import re
+          p = "android/app/build.gradle"; s = open(p).read()
+          s = s.replace("signingConfigs {", "signingConfigs {\n        afeksRelease {\n            storeFile file(AFEKS_STORE_FILE)\n            storePassword AFEKS_STORE_PASSWORD\n            keyAlias AFEKS_KEY_ALIAS\n            keyPassword AFEKS_KEY_PASSWORD\n        }", 1)
+          i = s.index("release {", s.index("buildTypes"))
+          j = s.index("signingConfig signingConfigs.debug", i)
+          s = s[:j] + "signingConfig signingConfigs.afeksRelease" + s[j + len("signingConfig signingConfigs.debug"):]
+          open(p, "w").write(s)
+          PY
+      - name: APK yig'ish
+        working-directory: afeks-design/mobile/android
+        run: ./gradlew assembleRelease --no-daemon -PreactNativeArchitectures=arm64-v8a,armeabi-v7a
+      - name: Nomlash
+        run: |
+          V=$(node -p "require('./app.json').expo.version")
+          mkdir -p ../../out && cp android/app/build/outputs/apk/release/app-release.apk "../../out/AFEKS-Design-${V}.apk"
+          ls -la ../../out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: afeks-android
+          path: out/*.apk
+
+  ios:
+    name: iPhone (simulyator + imzosiz IPA)
+    runs-on: macos-26
+    timeout-minutes: 90
+    defaults:
+      run:
+        working-directory: afeks-design/mobile
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: afeks-design/mobile/package-lock.json
+      - run: npm ci
+      - run: npx expo prebuild -p ios
+      - name: Simulyator uchun build
+        run: |
+          xcodebuild -workspace ios/AFEKSDesign.xcworkspace -scheme AFEKSDesign -configuration Release \
+            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath build-sim \
+            CODE_SIGNING_ALLOWED=NO -quiet
+          mkdir -p ../../out
+          (cd build-sim/Build/Products/Release-iphonesimulator && zip -qry "$GITHUB_WORKSPACE/out/AFEKS-Design-iOS-simulator.zip" AFEKSDesign.app)
+      - name: iPhone uchun imzosiz IPA (Sideloadly / AltStore / Xcode bilan imzolanadi)
+        run: |
+          xcodebuild -workspace ios/AFEKSDesign.xcworkspace -scheme AFEKSDesign -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build-dev \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" -quiet
+          rm -rf Payload && mkdir Payload && cp -R build-dev/Build/Products/Release-iphoneos/AFEKSDesign.app Payload/
+          zip -qry "$GITHUB_WORKSPACE/out/AFEKS-Design-iOS-unsigned.ipa" Payload
+          ls -la "$GITHUB_WORKSPACE/out"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: afeks-ios
+          path: out/*
+
+  release:
+    name: Reliz
+    needs: [android, ios]
+    if: ${{ always() && needs.android.result == 'success' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
+      - run: ls -la out
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: mobile-v1.0.0-build${{ github.run_number }}
+          name: AFEKS Design ilovasi — build ${{ github.run_number }}
+          make_latest: true
+          body: |
+            **Android:** `AFEKS-Design-*.apk` ni telefonda yuklab oching → "Noma'lum manbalardan o'rnatish"ga ruxsat bering.
+            **iPhone:** `AFEKS-Design-iOS-unsigned.ipa` — Sideloadly yoki AltStore orqali o'z Apple ID bilan imzolab o'rnatiladi (bepul Apple ID bilan 7 kun amal qiladi). App Store uchun Apple Developer akkaunti kerak.
+            `AFEKS-Design-iOS-simulator.zip` — Mac'dagi iOS simulyatorida sinash uchun.
+          files: out/*
