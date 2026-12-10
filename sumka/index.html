@@ -242,11 +242,8 @@ td img{width:52px;height:52px;object-fit:cover;border-radius:10px;background:#ff
     <div class="ah"><h1>Admin panel</h1><button class="btn alt" id="toShop">Do'konga qaytish</button><button class="btn alt" id="logout">Chiqish</button></div>
     <div id="login" class="panel" style="max-width:400px">
       <form id="loginF" style="display:flex;flex-direction:column;gap:12px">
-        <label class="f">Email<input type="email" id="em" autocomplete="username" required></label>
-        <label class="f">Parol<input type="password" id="pw" autocomplete="current-password" required></label>
+        <label class="f">Admin paroli<input type="password" id="pw" autocomplete="current-password" inputmode="numeric" required></label>
         <button class="btn">Kirish</button>
-        <button type="button" class="btn alt" id="signUp">Birinchi marta? Ro'yxatdan o'tish</button>
-        <div class="note">Faqat admin sifatida belgilangan email kira oladi.</div>
         <div class="note" id="pwErr" style="color:var(--hot)"></div>
       </form>
     </div>
@@ -277,6 +274,8 @@ const ADMIN_ID  = "6667031132";
 /* Supabase baza (mahsulotlar, rasmlar, buyurtmalar hamma uchun shu yerda) */
 const SB_URL = "https://tejnilxtzkekfieqsvgx.supabase.co";
 const SB_KEY = "sb_publishable_vs9c1CGxQwe9NObreG8WTg_ezlzwUzH";
+const ADMIN_EMAIL = "admin@afekssumka.uz";
+const PW = p => "afeks-" + p;   /* admin faqat parol yozadi */
 /* ============================================================ */
 {
 const $=s=>document.querySelector(s);
@@ -511,11 +510,10 @@ window.addEventListener('hashchange',route);
 const authMsg=m=>/Invalid login/i.test(m)?"Email yoki parol noto'g'ri":/not confirmed/i.test(m)?"Avval emailingizga kelgan tasdiqlash xatini oching":/already registered/i.test(m)?"Bu email ro'yxatdan o'tgan — Kirish tugmasini bosing":/at least/i.test(m)?"Parol kamida 6 belgi bo'lsin":m;
 async function checkAdmin(){adminOk=false;if(!sb||!session)return;const {data}=await sb.rpc('is_admin');adminOk=!!data}
 $('#loginF').onsubmit=async e=>{e.preventDefault();const er=$('#pwErr');er.textContent='';if(!sb){er.textContent="Baza ulanmagan (internetni tekshiring)";return}
-  const {data,error}=await sb.auth.signInWithPassword({email:$('#em').value.trim(),password:$('#pw').value});
-  if(error){er.textContent=authMsg(error.message);return}session=data.session;$('#pw').value='';await checkAdmin();if(!adminOk)er.textContent="Bu email admin emas.";renderAdmin()};
-$('#signUp').onclick=async()=>{const er=$('#pwErr');er.textContent='';if(!sb)return;const em=$('#em').value.trim(),pw=$('#pw').value;if(!em||pw.length<6){er.textContent="Email va kamida 6 belgili parol kiriting";return}
-  const {data,error}=await sb.auth.signUp({email:em,password:pw});if(error){er.textContent=authMsg(error.message);return}
-  if(data.session){session=data.session;await checkAdmin();renderAdmin()}else er.innerHTML="<span style='color:var(--ok)'>Ro'yxatdan o'tdingiz. Emailingizga kelgan xatdagi havolani bosing, keyin shu yerdan kiring.</span>"};
+  const bt=e.target.querySelector('button');bt.disabled=true;
+  const {data,error}=await sb.auth.signInWithPassword({email:ADMIN_EMAIL,password:PW($('#pw').value)});bt.disabled=false;
+  if(error){er.textContent=/rate|many/i.test(error.message)?"Juda ko'p urinish. Birozdan keyin qayta urining.":"Parol noto'g'ri";return}
+  session=data.session;$('#pw').value='';await checkAdmin();renderAdmin()};
 $('#logout').onclick=async()=>{if(sb)await sb.auth.signOut();session=null;adminOk=false;renderAdmin()};
 $('#aTabs').onclick=e=>{const t=e.target.dataset.t;if(!t)return;tab=t;edit=null;document.querySelectorAll('#aTabs .chip').forEach(b=>b.classList.toggle('on',b.dataset.t===t));renderAdmin()};
 
@@ -578,13 +576,13 @@ async function renderAdmin(){
     <label class="f wide">Kategoriyalar (vergul bilan)<input id="sC" value="${esc(s.cats.join(', '))}"></label>
     <div class="f wide"><button class="btn">Saqlash</button></div></form>
     <hr style="border:0;border-top:1px solid var(--line);margin:24px 0"><h3 style="font-size:22px;margin-bottom:8px">Admin parolini o'zgartirish</h3>
-    <form id="pwF" class="frm"><label class="f">Yangi parol<input id="nPw" type="password" autocomplete="new-password" minlength="6" required></label><div class="f">&nbsp;<button class="btn alt">Parolni yangilash</button></div></form>
+    <form id="pwF" class="frm"><label class="f">Yangi parol<input id="nPw" type="password" autocomplete="new-password" minlength="4" required></label><div class="f">&nbsp;<button class="btn alt">Parolni yangilash</button></div></form>
     <hr style="border:0;border-top:1px solid var(--line);margin:24px 0"><h3 style="font-size:22px;margin-bottom:8px">Telegram bot</h3>
     <p style="margin:0 0 10px">Holat: ${botOn()?'<b style="color:var(--ok)">Ulangan ✓</b> — buyurtmalar rasmlari bilan botga keladi':'<b style="color:var(--hot)">Ulanmagan</b>'}</p>
     <div style="display:flex;gap:10px;flex-wrap:wrap"><button class="btn alt" id="tgTest" ${botOn()?'':'disabled style="opacity:.5"'}>Sinov xabari yuborish</button></div><div id="tgOut" class="note" style="margin-top:10px"></div>`;
     $('#setF').onsubmit=async e=>{e.preventDefault();const row={name:$('#sN').value.trim()||s.name,tag:$('#sT').value.trim(),telegram:$('#sTg').value.trim().replace(/^@/,''),phone:$('#sPh').value.trim(),cats:$('#sC').value.split(',').map(x=>x.trim()).filter(Boolean)};
       const {error}=await sb.from('settings').update(row).eq('id',1);if(error)return toast('Xato: '+error.message);Object.assign(D.settings,row);save(KCACHE,{products:D.products,settings:D.settings});toast('Saqlandi — hammaga ko\'rinadi')};
-    $('#pwF').onsubmit=async e=>{e.preventDefault();const {error}=await sb.auth.updateUser({password:$('#nPw').value});toast(error?authMsg(error.message):'Parol yangilandi');if(!error)$('#nPw').value=''};
+    $('#pwF').onsubmit=async e=>{e.preventDefault();const {error}=await sb.auth.updateUser({password:PW($('#nPw').value)});toast(error?authMsg(error.message):'Parol yangilandi');if(!error)$('#nPw').value=''};
     $('#tgTest').onclick=async()=>{$('#tgOut').textContent='Yuborilmoqda…';const ok=await tgSend(`✅ <b>${he(s.name)}</b> sayti botga ulangan. Buyurtmalar shu yerga keladi.`);$('#tgOut').innerHTML=ok?'<b style="color:var(--ok)">Yuborildi ✓</b>':'Yuborilmadi. Botga /start yozganingizni tekshiring.'};
   }
 }
