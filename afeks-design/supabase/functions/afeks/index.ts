@@ -753,6 +753,29 @@ async function routeIntake(req: Request, uid: string) {
   if (topic.length < 2) return json({ questions: [] });
   const mode = b.mode === "slides" ? "slides" : "study";
   const known = JSON.stringify(b.known ?? {}).slice(0, 600);
+  // Mashhur imtihonlar uchun tekshirilgan tayyor savollar (AI shkalani adashtirmasin)
+  if (mode === "study") {
+    const when = { id: "q1", q: "Imtihonni qachon topshirmoqchisiz?", options: ["1 oy ichida", "2-3 oydan keyin", "4-6 oydan keyin", "Hali sana belgilamadim"], placeholder: "masalan: 14-mart" };
+    const EX: [RegExp, any[]][] = [
+      [/\bsat\b/i, [when,
+        { id: "q2", q: "Hozirgi SAT balingiz qancha?", options: ["Hali sinab ko'rmaganman", "1000 dan past", "1000-1200", "1200-1400", "1400 dan yuqori"], placeholder: "masalan: 1180 (sinov testi)" },
+        { id: "q3", q: "Qaysi bo'lim sizga qiyinroq?", options: ["Reading and Writing", "Math", "Ikkalasi ham"], placeholder: "masalan: Math — geometriya" },
+        { id: "q4", q: "Maqsad balingiz qancha?", options: ["1200", "1300", "1400", "1500+"], placeholder: "masalan: 1450" }]],
+      [/\bielts\b/i, [when,
+        { id: "q2", q: "Hozirgi IELTS darajangiz qanday?", options: ["Hali sinab ko'rmaganman", "4.5 va past", "5.0-5.5", "6.0-6.5", "7.0+"], placeholder: "masalan: 5.5 (mock)" },
+        { id: "q3", q: "Qaysi bo'lim sizga qiyinroq?", options: ["Listening", "Reading", "Writing", "Speaking"], placeholder: "masalan: Writing Task 2" },
+        { id: "q4", q: "Maqsad balingiz qancha?", options: ["6.0", "6.5", "7.0", "7.5+"], placeholder: "masalan: 7.0" }]],
+      [/\bcefr\b|multilevel/i, [when,
+        { id: "q2", q: "Hozirgi darajangiz qanday?", options: ["Hali sinab ko'rmaganman", "A2", "B1", "B2", "C1"], placeholder: "masalan: B1" },
+        { id: "q3", q: "Qaysi ko'nikma sizga qiyinroq?", options: ["Listening", "Reading", "Writing", "Speaking"], placeholder: "masalan: Speaking" },
+        { id: "q4", q: "Qaysi darajani olmoqchisiz?", options: ["B1", "B2", "C1"], placeholder: "masalan: B2" }]],
+      [/milliy sertifikat|\bdtm\b|abituriyent|oliygoh|\botm\b/i, [when,
+        { id: "q2", q: "Hozirgi bilim darajangiz qanday?", options: ["Endi boshlayapman", "Asoslarini bilaman", "Sinov testlarida 50-70%", "Sinov testlarida 70%+"], placeholder: "masalan: matematikadan 60%" },
+        { id: "q3", q: "Qaysi fan yoki bo'lim qiyinroq?", options: ["Matematika", "Fizika", "Ona tili", "Tarix", "Ingliz tili"], placeholder: "masalan: fizika — mexanika" },
+        { id: "q4", q: "Maqsadingiz nima?", options: ["Grant", "Kontrakt", "A+ sertifikat", "Shunchaki o'tish"], placeholder: "masalan: TATU, grant" }]],
+    ];
+    for (const [re, qs] of EX) if (re.test(topic)) return json({ questions: qs });
+  }
   const task = mode === "study"
     ? `O'quvchi "${topic}" mavzusini o'rganmoqchi. Shaxsiy dars tuzishdan oldin unga 2-4 ta QISQA savol bering — faqat shu mavzu uchun muhim bo'lganlarini. Mavzu imtihon bo'lsa (SAT, IELTS, CEFR, DTM, milliy sertifikat, olimpiada...) — AYNAN shu 4 ta savol shu tartibda: 1) qachon topshirmoqchisiz (muddat), 2) hozirgi balingiz/darajangiz (variantlar ichida "Hali sinab ko'rmaganman" ham bo'lsin), 3) qaysi bo'lim qiyin, 4) maqsad balingiz. Maktab mavzusi bo'lsa: nimani allaqachon biladi, nima qiyin, nima uchun kerak (nazorat, olimpiada, qiziqish). Dasturlash/til bo'lsa: hozirgi darajasi va nimaga qo'llamoqchi.`
     : `Foydalanuvchi "${topic}" mavzusida prezentatsiya yaratmoqchi. Yaratishdan oldin 2-4 ta QISQA savol bering — faqat natijani sezilarli yaxshilaydiganlarini: kim uchun (auditoriya), qayerda/nima maqsadda (dars, himoya, investor, konferensiya), nimaga urg'u berish kerak, kerakli bo'limlar yoki misollar (masalan o'z kompaniyasi, mintaqa, davr).`;
@@ -766,6 +789,7 @@ Savollar mantiqiy ketma-ketlikda bo'lsin (avval umumiy, keyin aniq). Variantlar 
       { role: "user", content: topic },
     ], { json: true, max_tokens: 700, temperature: 0.4, timeout: 20_000 }, uid, "intake", (j) => Array.isArray(j.questions) && j.questions.length > 0);
     const qs = r.json.questions.slice(0, 4).map((x: any, i: number) => ({ id: String(x.id ?? "q" + (i + 1)), q: String(x.q ?? "").slice(0, 160), options: (Array.isArray(x.options) ? x.options : []).slice(0, 5).map((o: unknown) => String(o).slice(0, 60)), placeholder: String(x.placeholder ?? "").slice(0, 80) })).filter((x: any) => x.q);
+    for (const x of qs) { x.q = x.q.charAt(0).toUpperCase() + x.q.slice(1); if (!/[?？]$/.test(x.q)) x.q += "?"; x.options = [...new Set(x.options.filter((o: string) => o.trim()))]; }
     return json({ questions: qs });
   } catch { return json({ questions: [] }); }
 }
