@@ -1,6 +1,7 @@
 // Rasmlar — yaratish paneli + Pinterest uslubidagi lenta (Ilhom / Mening rasmlarim)
 import { h, icon, state, sb, toast, api, ago, modal, myUsage, usageOf, leftOf } from "./core.js";
 import { shell, needCredits } from "./shell.js";
+import { aiBadge } from "./library.js";
 
 let imgLeft = null;
 const refreshLeft = async () => { try { imgLeft = leftOf(usageOf(await myUsage(), "image")); } catch { imgLeft = null; } };
@@ -31,7 +32,7 @@ function lightbox(g, list, onChange) {
       h("button", { class: "btn", type: "button", onclick: () => { navigator.clipboard.writeText(it.prompt ?? ""); toast("Prompt nusxalandi"); } }, icon("copy"), "Promptni olish"),
       h("button", { class: "btn", type: "button", onclick: () => { m.close(); window.dispatchEvent(new CustomEvent("afeks-remix", { detail: it.prompt })); } }, icon("refresh"), "Shunga o‘xshash"),
       mine ? h("label", { class: "row", style: { fontSize: "14px" } }, h("span", { class: "switch" }, pub, h("span", {})), "Lentada ulashish") : null,
-      h("span", { class: "spacer" }), h("small", { class: "muted" }, ago(it.created_at)));
+      h("span", { class: "spacer" }), aiBadge(it), h("small", { class: "muted" }, `AI bilan yaratilgan${it.model ? " · " + it.model : ""} · ${ago(it.created_at)}`));
   };
   const nav = (d) => { idx = (idx + d + list.length) % list.length; draw(); };
   const m = modal(lbTitle(g.prompt), h("div", { class: "lb" },
@@ -47,7 +48,7 @@ function masonry(items, onChange) {
   if (!items.length) return h("p", { class: "muted", style: { padding: "30px 0" } }, "Bu yerda hali rasm yo‘q.");
   return h("div", { class: "masonry" }, items.map((g) => h("button", { type: "button", class: "m-item", onclick: () => lightbox(g, items, onChange) },
     h("img", { src: g.result_url, alt: g.prompt?.slice(0, 120) ?? "", loading: "lazy", decoding: "async", onerror: (e) => e.target.closest(".m-item")?.remove() }),
-    h("span", { class: "m-cap" }, g.prompt?.slice(0, 90) ?? ""))));
+    aiBadge(g), h("span", { class: "m-cap" }, g.prompt?.slice(0, 90) ?? ""))));
 }
 
 export async function imageStudio() {

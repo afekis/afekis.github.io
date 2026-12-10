@@ -3,14 +3,14 @@
     "name": "AFEKS Design",
     "slug": "afeks-design",
     "scheme": "afeks",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "orientation": "default",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
     "backgroundColor": "#0B0F0D",
     "ios": {
       "bundleIdentifier": "uz.afeks.design",
-      "buildNumber": "1",
+      "buildNumber": "2",
       "supportsTablet": true,
       "infoPlist": {
         "NSMicrophoneUsageDescription": "Ovozli suhbat, diktor va ovoz klonlash uchun mikrofon kerak.",
@@ -22,7 +22,7 @@
     },
     "android": {
       "package": "uz.afeks.design",
-      "versionCode": 1,
+      "versionCode": 2,
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundColor": "#0B0F0D"

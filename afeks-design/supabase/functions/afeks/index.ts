@@ -1560,6 +1560,18 @@ Deno.serve(async (req) => {
       case "assign-outline": return await routeAssignOutline(req, user.id);
       case "assign-section": return await routeAssignSection(req, user.id);
       case "assign-finish": return await routeAssignFinish(req, user.id);
+      case "jobs": { // TZ-32: ishlar ro'yxati; 3 soatdan beri yangilanmagan ish "to'xtab qolgan" deb yopiladi va limiti qaytariladi
+        const { data: rows } = await db.from("jobs").select("id,kind,status,stage,total_units,done_units,reservation_id,data,error,created_at,updated_at").eq("user_id", user.id).order("created_at", { ascending: false }).limit(20);
+        const now = Date.now();
+        for (const j of rows ?? []) {
+          if (["queued", "generating", "running"].includes(j.status) && now - new Date(j.updated_at ?? j.created_at).getTime() > 3 * 3600_000) {
+            if (j.reservation_id) await release({ ok: true, id: j.reservation_id }).catch(() => {});
+            await db.from("jobs").update({ status: "error", stage: "stale", error: "Ish uzoq vaqt javob bermadi va avtomatik to'xtatildi. Limit qaytarildi — qayta boshlashingiz mumkin.", updated_at: new Date().toISOString() }).eq("id", j.id);
+            j.status = "stale"; j.error = "Ish uzoq vaqt javob bermadi va avtomatik to'xtatildi. Limit qaytarildi.";
+          }
+        }
+        return json({ jobs: (rows ?? []).map(({ reservation_id, data, ...j }: any) => ({ ...j, data: { topic: data?.topic, title: data?.title, prompt: typeof data?.prompt === "string" ? data.prompt.slice(0, 160) : undefined } })) });
+      }
       case "job-cancel": {
         const b = await req.json();
         const { data: job } = await db.from("jobs").select("*").eq("id", b.job_id).eq("user_id", user.id).single();
