@@ -3,6 +3,7 @@ use_default_settings: true
 
 general:
   instance_name: "AFEKS Search"
+  contact_url: "https://afekis.github.io/afeks-design/"   # Wikipedia/Wikidata/OSM qidiruvi buni talab qiladi
 
 server:
   # secret_key docker-compose dagi SEARXNG_SECRET orqali beriladi
