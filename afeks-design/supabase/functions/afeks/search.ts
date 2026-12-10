@@ -134,6 +134,12 @@ export async function generalSearch(q: string, lang = "uz", n = 8): Promise<Sour
   if (env("BRAVE_API_KEY")) { try { const b = await braveSearch(q, n); if (b.length) return [...sx, ...b]; } catch { /* zaxira */ } }
   try { return [...sx, ...(await bingSearch(q, lang, n))]; } catch { return sx; }
 }
+export async function searchProbe(q: string) {
+  const t0 = Date.now(); const t = await tavilySafe(q, 5); const t1 = Date.now();
+  const x = await searxWeb(q, 5); const t2 = Date.now();
+  let b: Source[] = []; try { b = await bingSearch(q, "en", 5); } catch { /* */ }
+  return { tavily: { n: t.length, ms: t1 - t0, withText: t.filter((s) => (s.text ?? "").length > 300).length }, searxng: { n: x.length, ms: t2 - t1 }, bing: { n: b.length, ms: Date.now() - t2 }, status: await searchStatus() };
+}
 /** Qaysi qidiruvchi nimaga javob beradi — tekshiruv sahifasi uchun. */
 export async function searchStatus() {
   const base = await searxBase();

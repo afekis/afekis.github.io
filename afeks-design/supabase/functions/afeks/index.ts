@@ -6,7 +6,7 @@ import {
 } from "./lib.ts";
 import { completeChain, completeJson, completeOnce, streamChain, parseJsonLoose, type Msg } from "./llm.ts";
 import { webImages } from "./webimages.ts";
-import { webResearch, verifiedResearch, wikiSearch, searchStatus, type Source, type ResearchResult } from "./search.ts";
+import { webResearch, verifiedResearch, wikiSearch, searchStatus, searchProbe, type Source, type ResearchResult } from "./search.ts";
 
 const sse = (gen: (send: (o: unknown) => void) => Promise<void>) => {
   const stream = new ReadableStream({
@@ -1574,6 +1574,7 @@ Deno.serve(async (req) => {
         }
         return json(out);
       }
+      if (route === "search-test") return json(await searchProbe(String((await req.json()).q ?? "Amir Temur")));
       if (route === "research-test") {
         const b = await req.json();
         const qp = await searchQueries(b.q, adm!.id, 3);
