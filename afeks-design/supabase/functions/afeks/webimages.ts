@@ -58,7 +58,7 @@ async function searx(q: string, n: number): Promise<WebImage[]> {
   const rows = await searxSearch(q, n * 3, "images");
   return rows.filter((x: any) => /^https:\/\//.test(x.img_src ?? "") && !/\.svg(\?|$)|\.gif(\?|$)/i.test(x.img_src)).map((x: any) => {
     const [w, h] = String(x.resolution ?? "").split(/\s*[x×]\s*/).map(Number);
-    return { url: x.img_src, width: w || 1200, height: h || 800, title: strip(x.title), author: strip(x.source ?? (x.url ? new URL(x.url).hostname : "")), license: "manba saytida", source_url: x.url ?? x.img_src, provider: "SearXNG" };
+    return { url: x.img_src, width: w || 1200, height: h || 800, title: strip(x.title), author: strip(x.source || (x.url ? new URL(x.url).hostname.replace(/^www\./, "") : "") || x.engine || ""), license: "manba saytida", source_url: x.url ?? x.img_src, provider: "SearXNG" };
   }).filter((x: WebImage) => x.width >= 800);
 }
 
