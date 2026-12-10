@@ -6,6 +6,7 @@ import {
 } from "./lib.ts";
 import { completeChain, completeJson, completeOnce, streamChain, parseJsonLoose, type Msg } from "./llm.ts";
 import { webImages } from "./webimages.ts";
+import { geminiTts, cloneSpeak, voiceStudioProbe } from "./voice.ts";
 import { webResearch, verifiedResearch, wikiSearch, searchStatus, searchProbe, type Source, type ResearchResult } from "./search.ts";
 
 const sse = (gen: (send: (o: unknown) => void) => Promise<void>) => {
@@ -1335,25 +1336,54 @@ async function routeTts(req: Request, uid: string) {
   return json({ error: "Ovoz yaratilmadi" }, 502);
 }
 
-/** Klonlangan ovozda gapirtirish — Colab'dagi F5-TTS serveri orqali. */
+/** Klonlangan ovozda gapirtirish (chat va video diktori uchun): VoiceStudio → Colab F5-TTS. */
 async function routeCloneTts(req: Request, uid: string) {
   const body = await req.json();
-  const s = await settings();
-  const base = String(s.clone_url ?? "").trim().replace(/\/$/, "");
-  if (!base) return json({ error: "Ovoz klonlash serveri hali ulanmagan (admin Colab URL'ni kiritishi kerak).", code: "clone_off" }, 503);
   const { data: v } = await db.from("voices").select("audio_url,ref_text").eq("id", body.voice_id).eq("user_id", uid).single();
   if (!v) return json({ error: "Ovoz namunasi topilmadi" }, 404);
-  const t = withTimeout(120_000);
   try {
-    const r = await fetch(`${base}/tts`, { method: "POST", signal: t.signal, headers: { "Content-Type": "application/json", "bypass-tunnel-reminder": "true" }, body: JSON.stringify({ ref_audio_url: v.audio_url, ref_text: v.ref_text, text: String(body.text ?? "").slice(0, 1500), speed: body.speed ?? 1 }) });
-    if (!r.ok) throw new Error(`clone ${r.status}: ${(await r.text()).slice(0, 200)}`);
-    const bytes = new Uint8Array(await r.arrayBuffer());
-    await logGen({ user_id: uid, kind: "voice", provider: "colab", model: "f5-tts", status: "ok" });
-    return json({ audio_base64: bytesToB64(bytes), mime: r.headers.get("content-type") ?? "audio/wav" });
+    const a = await cloneSpeak(v.audio_url, v.ref_text ?? "", String(body.text ?? "").slice(0, 1500), Number(body.speed ?? 1));
+    await logGen({ user_id: uid, kind: "voice", provider: a.engine, model: a.model, status: "ok" });
+    return json({ audio_base64: bytesToB64(a.bytes), mime: a.mime });
   } catch (e) {
-    await logGen({ user_id: uid, kind: "voice", provider: "colab", model: "f5-tts", status: "error", error: errText(e) });
+    await logGen({ user_id: uid, kind: "voice", provider: "clone", model: "-", status: "error", error: errText(e) });
     return json({ error: "Klon ovoz serveri javob bermadi. Oddiy ovoz ishlatiladi.", code: "clone_off" }, 502);
-  } finally { t.done(); }
+  }
+}
+
+/** Ovoz studiyasi: matndan nutq (tayyor ovoz yoki klon), natija saqlanadi va tarixda ko'rinadi. */
+async function routeVoiceGen(req: Request, uid: string) {
+  const b = await req.json();
+  const text = String(b.text ?? "").trim().slice(0, 2500);
+  if (text.length < 2) return json({ error: "Matn yozing." }, 400);
+  const voice = String(b.voice ?? "Kore");
+  const speed = Math.min(1.5, Math.max(0.7, Number(b.speed ?? 1)));
+  const res = await reserve(uid, "voice", 1, b.idem ? String(b.idem).slice(0, 80) : null);
+  if (!res.ok) return limitErr(res);
+  try {
+    let a, label = voice;
+    if (voice.startsWith("clone:")) {
+      const { data: v } = await db.from("voices").select("name,audio_url,ref_text").eq("id", voice.slice(6)).eq("user_id", uid).single();
+      if (!v) { await release(res); return json({ error: "Ovoz topilmadi" }, 404); }
+      label = v.name;
+      a = await cloneSpeak(v.audio_url, v.ref_text ?? "", text, speed);
+    } else {
+      const STY: Record<string, string> = { tabiiy: "", xotirjam: "Say calmly and warmly", quvnoq: "Say cheerfully and energetically", jiddiy: "Say in a serious, confident news-anchor tone", hikoya: "Narrate like an audiobook storyteller", sekin: "Say slowly and clearly" };
+      const models = ((await chain("tts")) as Step[]).map((x) => x.model);
+      a = await geminiTts(models.length ? models : ["gemini-2.5-flash-preview-tts"], text, voice, STY[String(b.style ?? "")] || undefined);
+    }
+    const ext = /mpeg|mp3/.test(a.mime) ? "mp3" : /ogg/.test(a.mime) ? "ogg" : "wav";
+    const url = await uploadMedia(uid, a.bytes, a.mime, ext, "tts");
+    await db.from("generations").insert({ user_id: uid, kind: "voice", provider: a.engine, model: `${a.model} · ${label}`.slice(0, 120), status: "ok", prompt: text.slice(0, 500), result_url: url });
+    await settle(res);
+    return json({ url, mime: a.mime, engine: a.engine, voice: label });
+  } catch (e) {
+    await release(res);
+    const m = errText(e);
+    await logGen({ user_id: uid, kind: "voice", provider: voice.startsWith("clone:") ? "clone" : "gemini", model: "-", status: "error", error: m });
+    if ((e as any).code === "clone_off") return json({ error: "Klon ovoz serveri hozir ishlamayapti. Tayyor ovozlardan birini tanlang yoki birozdan keyin urinib ko'ring.", code: "clone_off" }, 503);
+    return json({ error: "Ovoz yaratilmadi: " + m.slice(0, 160), retry: true }, 502);
+  }
 }
 
 // ================================================================ ADMIN
@@ -1376,7 +1406,7 @@ async function routeHealth() {
   }
   checks.push((async () => ({ provider: "qidiruv", model: "taqsimot", ok: true, status: await searchStatus() }))());
   checks.push((async () => { const t0 = Date.now(); try { const r = await webResearch(["Toshkent"], "uz", 2); return { provider: "web", model: "bing+wikipedia", ok: r.length > 0, ms: Date.now() - t0 }; } catch (e) { return { provider: "web", model: "bing+wikipedia", ok: false, error: errText(e) }; } })());
-  for (const key of ["colab_url", "clone_url"]) {
+  for (const key of ["colab_url", "clone_url", "voicestudio_url"]) {
     checks.push((async () => {
       const base = String(s[key] ?? "").trim();
       if (!base) return { provider: key, model: "-", ok: false, error: "URL kiritilmagan" };
@@ -1574,6 +1604,8 @@ Deno.serve(async (req) => {
         }
         return json(out);
       }
+      if (route === "voicestudio-probe") return json(await voiceStudioProbe());
+      if (route === "voice-gen-test") return await routeVoiceGen(req, adm!.id);
       if (route === "search-test") return json(await searchProbe(String((await req.json()).q ?? "Amir Temur")));
       if (route === "research-test") {
         const b = await req.json();
@@ -1638,6 +1670,7 @@ Deno.serve(async (req) => {
       case "transcribe": return await routeTranscribe(req, user.id);
       case "tts": return await routeTts(req, user.id);
       case "clone-tts": return await routeCloneTts(req, user.id);
+      case "voice-gen": return await routeVoiceGen(req, user.id);
       case "health": {
         const pr = await profile(user.id);
         if (pr.role !== "admin") return json({ error: "Faqat admin" }, 403);

@@ -1,0 +1,139 @@
+// AFEKS Ovoz studiyasi: matndan nutq (Gemini TTS) va klon ovoz (VoiceStudio/OmniVoice → Colab F5-TTS zaxira).
+// VoiceStudio API versiyadan versiyaga o'zgarishi mumkin, shuning uchun yo'llar /openapi.json dan aniqlanadi.
+import { env, settings, errText, coolDown, isCool, b64ToBytes } from "./lib.ts";
+
+export type Audio = { bytes: Uint8Array; mime: string; engine: string; model: string };
+const TUNNEL = { "bypass-tunnel-reminder": "true" };
+
+// ---------------------------------------------------------------- Gemini TTS (tayyor ovozlar)
+/** PCM L16 → WAV (brauzer va yuklab olish uchun). */
+export function pcmToWav(pcm: Uint8Array, rate = 24000, ch = 1) {
+  const h = new ArrayBuffer(44), v = new DataView(h);
+  const w = (o: number, s: string) => [...s].forEach((c, i) => v.setUint8(o + i, c.charCodeAt(0)));
+  w(0, "RIFF"); v.setUint32(4, 36 + pcm.length, true); w(8, "WAVE"); w(12, "fmt ");
+  v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, ch, true); v.setUint32(24, rate, true);
+  v.setUint32(28, rate * ch * 2, true); v.setUint16(32, ch * 2, true); v.setUint16(34, 16, true); w(36, "data"); v.setUint32(40, pcm.length, true);
+  const out = new Uint8Array(44 + pcm.length); out.set(new Uint8Array(h)); out.set(pcm, 44); return out;
+}
+
+export async function geminiTts(models: string[], text: string, voice: string, style?: string): Promise<Audio> {
+  let last = "";
+  for (const model of models) {
+    try {
+      const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+        method: "POST", signal: AbortSignal.timeout(60_000),
+        headers: { "Content-Type": "application/json", "x-goog-api-key": env("GEMINI_API_KEY") ?? "" },
+        body: JSON.stringify({ contents: [{ parts: [{ text: style ? `${style}: ${text}` : text }] }], generationConfig: { responseModalities: ["AUDIO"], speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: voice } } } } }),
+      });
+      const txt = await r.text();
+      if (!r.ok) throw new Error(`gemini-tts ${r.status}: ${txt.slice(0, 160)}`);
+      const part = JSON.parse(txt).candidates?.[0]?.content?.parts?.find((p: any) => p.inlineData);
+      if (!part) throw new Error("audio yo'q");
+      const mime = String(part.inlineData.mimeType ?? "audio/L16;rate=24000");
+      const raw = b64ToBytes(part.inlineData.data);
+      const rate = Number(mime.match(/rate=(\d+)/)?.[1] ?? 24000);
+      return { bytes: /L16|pcm/i.test(mime) ? pcmToWav(raw, rate) : raw, mime: /L16|pcm/i.test(mime) ? "audio/wav" : mime, engine: "gemini", model };
+    } catch (e) { last = errText(e); }
+  }
+  throw new Error(last || "TTS ishlamadi");
+}
+
+// ---------------------------------------------------------------- VoiceStudio (OmniVoice Studio, Docker)
+async function vsConf() {
+  const s = await settings();
+  return { base: String(s.voicestudio_url ?? "").trim().replace(/\/$/, ""), key: env("OMNIVOICE_API_KEY") ?? "", engine: String(s.voicestudio_engine ?? "").trim() };
+}
+const vsHead = (key: string, extra: Record<string, string> = {}) => ({ ...TUNNEL, ...(key ? { Authorization: `Bearer ${key}` } : {}), ...extra });
+let vsCache = { at: 0, base: "", paths: [] as string[] };
+async function vsPaths(base: string, key: string) {
+  if (vsCache.base === base && Date.now() - vsCache.at < 600_000) return vsCache.paths;
+  const r = await fetch(base + "/openapi.json", { headers: vsHead(key), signal: AbortSignal.timeout(10_000) });
+  if (!r.ok) throw new Error("openapi " + r.status);
+  const paths = Object.keys((await r.json()).paths ?? {});
+  vsCache = { at: Date.now(), base, paths };
+  return paths;
+}
+const pick = (paths: string[], re: RegExp, dflt: string) => paths.find((p) => re.test(p)) ?? dflt;
+
+/** Holat va topilgan API yo'llari (admin tekshiruvi uchun). */
+export async function voiceStudioProbe() {
+  const { base, key, engine } = await vsConf();
+  if (!base) return { connected: false, note: "voicestudio_url kiritilmagan" };
+  const out: any = { base, key: !!key, engine: engine || "(standart)" };
+  try { const h = await fetch(base + "/health", { headers: vsHead(key), signal: AbortSignal.timeout(10_000) }); out.health = `${h.status} ${(await h.text()).slice(0, 160)}`; } catch (e) { out.health = errText(e); }
+  try { out.paths = (await vsPaths(base, key)).filter((p) => /upload|generate|task|artifact|profile|clone|voice|speech|engine/i.test(p)).slice(0, 60); } catch (e) { out.paths_error = errText(e); }
+  try { const g = await fetch(base + "/engines", { headers: vsHead(key), signal: AbortSignal.timeout(10_000) }); out.engines = (await g.text()).slice(0, 800); } catch { /* ixtiyoriy */ }
+  return out;
+}
+
+/** Klon: namunani yuklash → clone vazifasi → natijani kutish → audio. */
+async function voiceStudioClone(refUrl: string, refText: string, text: string, speed: number, deadline: number): Promise<Audio> {
+  const { base, key, engine } = await vsConf();
+  if (!base) throw new Error("VoiceStudio ulanmagan");
+  if (isCool("voice:vs")) throw new Error("VoiceStudio vaqtincha chetda");
+  const paths = await vsPaths(base, key).catch(() => [] as string[]);
+  const ref = await fetch(refUrl, { signal: AbortSignal.timeout(15_000) });
+  if (!ref.ok) throw new Error("namuna yuklanmadi");
+  const refBlob = await ref.blob();
+  const up = pick(paths, /^\/(api\/)?(v1\/)?upload$/, "/upload");
+  const fd = new FormData(); fd.append("file", refBlob, /mp4|m4a/.test(refBlob.type) ? "ref.m4a" : /webm/.test(refBlob.type) ? "ref.webm" : "ref.wav");
+  const u = await fetch(base + up, { method: "POST", headers: vsHead(key), body: fd, signal: AbortSignal.timeout(30_000) });
+  if (!u.ok) throw new Error(`upload ${u.status}: ${(await u.text()).slice(0, 160)}`);
+  const uj = await u.json();
+  const artifact = uj.artifact_id ?? uj.id ?? uj.file_id ?? uj.path;
+  if (!artifact) throw new Error("upload javobida id yo'q");
+  const gen = pick(paths, /^\/(api\/)?(v1\/)?generate$/, "/generate");
+  const g = await fetch(base + gen, {
+    method: "POST", headers: vsHead(key, { "Content-Type": "application/json" }), signal: AbortSignal.timeout(30_000),
+    body: JSON.stringify({ ...(engine ? { engine } : {}), operation: "clone", params: { text, ref_audio: artifact, ref_text: refText, speed } }),
+  });
+  if (!g.ok) throw new Error(`generate ${g.status}: ${(await g.text()).slice(0, 160)}`);
+  const gj = await g.json();
+  const task = gj.task_id ?? gj.id;
+  const taskPath = pick(paths, /^\/(api\/)?(v1\/)?tasks?\/\{[^}]+\}$/, "/task/{id}");
+  const artPath = pick(paths, /^\/(api\/)?(v1\/)?artifacts?\/\{[^}]+\}$/, "/artifact/{id}");
+  let out = gj.output_artifact_id;
+  while (!out) {
+    if (Date.now() > deadline) throw new Error("VoiceStudio kechikdi");
+    await new Promise((r) => setTimeout(r, 2500));
+    const t = await fetch(base + taskPath.replace(/\{[^}]+\}/, encodeURIComponent(task)), { headers: vsHead(key), signal: AbortSignal.timeout(15_000) });
+    if (!t.ok) throw new Error(`task ${t.status}`);
+    const tj = await t.json();
+    const st = String(tj.state ?? tj.status ?? "").toLowerCase();
+    if (/fail|error|cancel/.test(st)) throw new Error("VoiceStudio: " + String(tj.error ?? st).slice(0, 160));
+    if (/complete|done|success|finished/.test(st)) out = tj.output_artifact_id ?? tj.result?.artifact_id ?? tj.artifact_id;
+  }
+  const a = await fetch(base + artPath.replace(/\{[^}]+\}/, encodeURIComponent(out)), { headers: vsHead(key), signal: AbortSignal.timeout(30_000) });
+  if (!a.ok) throw new Error(`artifact ${a.status}`);
+  return { bytes: new Uint8Array(await a.arrayBuffer()), mime: a.headers.get("content-type") ?? "audio/wav", engine: "voicestudio", model: engine || "omnivoice" };
+}
+
+/** Colab F5-TTS (eski zaxira server). */
+async function colabClone(refUrl: string, refText: string, text: string, speed: number, deadline: number): Promise<Audio> {
+  const s = await settings();
+  const base = String(s.clone_url ?? "").trim().replace(/\/$/, "");
+  if (!base) throw new Error("Colab klon serveri ulanmagan");
+  if (isCool("voice:colab")) throw new Error("Colab vaqtincha chetda");
+  const r = await fetch(`${base}/tts`, { method: "POST", signal: AbortSignal.timeout(Math.max(10_000, deadline - Date.now())), headers: { "Content-Type": "application/json", ...TUNNEL }, body: JSON.stringify({ ref_audio_url: refUrl, ref_text: refText, text, speed }) });
+  if (!r.ok) throw new Error(`colab ${r.status}: ${(await r.text()).slice(0, 160)}`);
+  return { bytes: new Uint8Array(await r.arrayBuffer()), mime: r.headers.get("content-type") ?? "audio/wav", engine: "colab", model: "f5-tts" };
+}
+
+export async function cloneReady() {
+  const s = await settings();
+  return !!(String(s.voicestudio_url ?? "").trim() || String(s.clone_url ?? "").trim());
+}
+
+/** Klon ovozda gapirtirish: VoiceStudio → Colab F5. Ikkalasi ham ishlamasa — tushunarli xato. */
+export async function cloneSpeak(refUrl: string, refText: string, text: string, speed = 1): Promise<Audio> {
+  const deadline = Date.now() + 125_000;
+  const errs: string[] = [];
+  for (const [key, fn] of [["voice:vs", voiceStudioClone], ["voice:colab", colabClone]] as const) {
+    try { return await fn(refUrl, refText, text, speed, deadline); }
+    catch (e) {
+      const m = errText(e); errs.push(m);
+      if (!/ulanmagan|chetda/.test(m)) coolDown(key, /50\d|530|Tunnel|ECONN|fetch|timed out|kechikdi/i.test(m) ? "Tunnel Unavailable" : m);
+    }
+  }
+  throw Object.assign(new Error("Klon ovoz serveri hozir ishlamayapti. " + errs.join(" | ").slice(0, 300)), { code: "clone_off" });
+}

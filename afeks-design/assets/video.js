@@ -73,7 +73,7 @@ function motionTab(root) {
   const updLim = async () => (lim.textContent = await limitLine("motion", opts.duration));
   updLim();
   const voiceSel = h("select", { class: "pill-sel", "aria-label": "Ovoz", onchange: (e) => (opts.voice = e.target.value) }, VOICES.map(([v, l]) => h("option", { value: v, selected: v === opts.voice }, l)));
-  if (String(state.appSettings.clone_url ?? "").trim()) sb.from("voices").select("id,name").eq("user_id", state.user.id).then(({ data }) => (data ?? []).forEach((v) => voiceSel.append(h("option", { value: "clone:" + v.id, selected: opts.voice === "clone:" + v.id }, "🎙 " + v.name + " (klon)"))));
+  if ((String(state.appSettings.clone_url ?? "").trim() || String(state.appSettings.voicestudio_url ?? "").trim())) sb.from("voices").select("id,name").eq("user_id", state.user.id).then(({ data }) => (data ?? []).forEach((v) => voiceSel.append(h("option", { value: "clone:" + v.id, selected: opts.voice === "clone:" + v.id }, "🎙 " + v.name + " (klon)"))));
 
   const form = h("form", { class: "gamma-box", onsubmit: async (e) => {
     e.preventDefault();

@@ -1,0 +1,10 @@
+# NVIDIA GPU uchun qo'shimcha (nvidia-container-toolkit kerak)
+services:
+  voicestudio:
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]

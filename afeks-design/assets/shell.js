@@ -63,15 +63,19 @@ function sidebar(active) {
     h("div", { class: "row", style: { flexWrap: "nowrap" } },
       logo("#/app", ""), h("span", { class: "spacer" }),
       h("button", { class: "icon-btn", type: "button", "aria-label": "Panelni yopish", style: { background: "transparent" }, onclick: toggleSide }, icon("menu"))),
-    h("button", { class: "new-chat", type: "button", onclick: () => go("/app") }, icon("plus"), "Yangi chat"),
-    h("div", { class: "nav-sec" },
+    h("nav", { class: "nav-top", "aria-label": "Asosiy" },
+      h("button", { class: "nav-item", type: "button", onclick: () => go("/app") }, icon("plus"), h("span", { class: "t" }, "Yangi")),
+      h("button", { class: "nav-item", type: "button", onclick: () => quickSearch() }, icon("search"), h("span", { class: "t" }, "Qidirish")),
+      navItem("/library", "folder", "Loyihalar", active === "library"),
+      navItem("/services", "bolt", "Xizmatlar", active === "services"),
+      h("a", { class: "nav-item" + (active === "voice" ? " on" : ""), href: "#/voice" }, icon("wave"), h("span", { class: "t" }, "Ovoz studiyasi"), h("span", { class: "nav-badge" }, "Yangi"))),
+    h("div", { class: "nav-sec" }, h("span", {}, "Studiya"),
       navItem("/app", "chat", "Chat", active === "chat"),
       navItem("/image", "image", "Rasmlar", active === "image"),
       navItem("/video", "video", "Video", active === "video"),
       navItem("/slides", "slides", "Prezentatsiya", active === "slides"),
       navItem("/assignments", "book", "Assignmentlar", active === "assign"),
-      h("a", { class: "nav-item" + (active === "study" ? " on" : ""), href: "#/study" }, icon("star"), h("span", { class: "t" }, "Study")),
-      navItem("/library", "folder", "Kutubxona", active === "library")),
+      h("a", { class: "nav-item" + (active === "study" ? " on" : ""), href: "#/study" }, icon("star"), h("span", { class: "t" }, "Study"), h("span", { class: "nav-badge" }, "Beta"))),
     chatList,
     h("div", { class: "side-foot" },
       plan === "free" ? h("a", { class: "upgrade", href: "#/settings/billing" }, icon("bolt"), h("span", {}, h("b", {}, "Pro’ga o‘tish"), h("small", {}, "Kuchliroq modellar va ko‘proq limit"))) : null,
@@ -81,6 +85,27 @@ function sidebar(active) {
           h("b", { style: { fontSize: "14px", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" } }, displayName() || p.phone || "Profil"),
           h("small", { class: "muted" }, `${PLAN_NAME[plan]} tarif`)),
         h("span", { class: "plan-badge plan-" + plan }, PLAN_NAME[plan]))));
+}
+
+/** Tezkor qidiruv: chatlar, xizmatlar va kutubxona bo'yicha. */
+export function quickSearch() {
+  const SERV = [["/app", "chat", "Chat"], ["/image", "image", "Rasmlar"], ["/video", "video", "Video"], ["/slides", "slides", "Prezentatsiya"], ["/assignments", "book", "Assignmentlar"], ["/study", "star", "Study"], ["/voice", "wave", "Ovoz studiyasi"], ["/library", "folder", "Loyihalar"], ["/services", "bolt", "Xizmatlar"], ["/settings", "settings", "Sozlamalar"]];
+  const bg = h("div", { class: "modal-bg qs-bg", onclick: (e) => { if (e.target === bg) bg.remove(); } });
+  const list = h("div", { class: "qs-list", role: "listbox" });
+  const inp = h("input", { class: "qs-input", placeholder: "Chat, xizmat yoki loyihani qidiring…", "aria-label": "Qidirish" });
+  const draw = () => {
+    const q = inp.value.trim().toLowerCase();
+    const sv = SERV.filter(([, , l]) => !q || l.toLowerCase().includes(q));
+    const ch = state.chats.filter((c) => !q || String(c.title).toLowerCase().includes(q)).slice(0, 12);
+    list.replaceChildren(
+      ...(sv.length ? [h("small", { class: "qs-sec" }, "Xizmatlar"), ...sv.map(([p, ic, l]) => h("a", { class: "qs-item", href: "#" + p, onclick: () => bg.remove() }, icon(ic), l))] : []),
+      ...(ch.length ? [h("small", { class: "qs-sec" }, "Chatlar"), ...ch.map((c) => h("a", { class: "qs-item", href: "#/c/" + c.id, onclick: () => bg.remove() }, icon("chat"), c.title))] : []),
+      q ? h("a", { class: "qs-item", href: "#/library", onclick: () => { sessionStorage.setItem("afeks-lib-q", inp.value.trim()); bg.remove(); } }, icon("folder"), `Loyihalardan qidirish: «${inp.value.trim()}»`) : null);
+  };
+  inp.oninput = draw;
+  inp.onkeydown = (e) => { if (e.key === "Escape") bg.remove(); if (e.key === "Enter") list.querySelector("a")?.click(); };
+  bg.append(h("div", { class: "qs-box", role: "dialog", "aria-modal": "true", "aria-label": "Qidirish" }, h("div", { class: "row qs-head" }, icon("search"), inp), list));
+  document.body.append(bg); draw(); inp.focus();
 }
 
 function profileMenu(anchor) {

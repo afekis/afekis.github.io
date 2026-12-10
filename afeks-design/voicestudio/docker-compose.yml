@@ -1,0 +1,27 @@
+# AFEKS Design — Ovoz studiyasi serveri (VoiceStudio / OmniVoice).
+# .env faylida OMNIVOICE_API_KEY bo'lishi shart (README). Ishga tushirish: docker compose up -d
+# GPU bo'lsa: docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d
+services:
+  voicestudio:
+    image: ghcr.io/voicestudio-labs/voicestudio:stable
+    restart: unless-stopped
+    environment:
+      - OMNIVOICE_API_KEY=${OMNIVOICE_API_KEY:?OMNIVOICE_API_KEY ni .env ga yozing}
+      - OMNIVOICE_BIND_HOST=0.0.0.0
+      - OMNIVOICE_DATA_DIR=/app/omnivoice_data
+    ports:
+      - "127.0.0.1:3900:3900"
+    volumes:
+      - omnivoice-data:/app/omnivoice_data
+      - hf-cache:/root/.cache/huggingface
+
+  tunnel:
+    image: cloudflare/cloudflared:latest
+    restart: unless-stopped
+    # Host sarlavhasini localhost qilamiz — server begona domenni rad etmasin
+    command: tunnel --no-autoupdate --url http://voicestudio:3900 --http-host-header localhost
+    depends_on: [voicestudio]
+
+volumes:
+  omnivoice-data:
+  hf-cache:

@@ -427,6 +427,8 @@ async function config(b) {
   };
   b.append(h("div", { class: "adm-grid" },
     field("announcement", "E’lon (hammaga yuqorida)", "Bo‘sh — ko‘rinmaydi."),
+    field("voicestudio_url", "Ovoz studiyasi serveri (VoiceStudio / OmniVoice)", "Docker: ghcr.io/debpalash/omnivoice-studio · https://….trycloudflare.com (kalit: API kalitlarida OMNIVOICE_API_KEY)"),
+    field("voicestudio_engine", "VoiceStudio klon dvigateli (ixtiyoriy)", "Bo‘sh — server tanlaganini ishlatadi. Masalan: omnivoice, indextts, f5"),
     field("clone_url", "Ovoz klonlash serveri", "Colab F5-TTS: https://…trycloudflare.com"),
     field("colab_url", "Colab GPU server (Wan 2.2 video + FLUX rasm)", "colab/afeks_gpu_server.ipynb bergan https://…trycloudflare.com (kalit: API kalitlarida COLAB_KEY)"),
     field("render_url", "Motion render serveri (Remotion · Blender · Python)", "Colab yoki HF Space: https://…  (kalit: API kalitlarida RENDER_KEY)"),

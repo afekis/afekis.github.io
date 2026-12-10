@@ -12,6 +12,8 @@ import { settingsView } from "./settings.js";
 import { notifications } from "./notify.js";
 import { studyView } from "./study.js";
 import { libraryView } from "./library.js";
+import { voiceView } from "./voice.js";
+import { servicesView } from "./services.js";
 import { splash } from "./core.js";
 
 applyTheme();
@@ -43,6 +45,8 @@ route(/^\/settings(?:\/([\w-]+))?$/, authed((t) => settingsView(t ?? "general"))
 route(/^\/admin(?:\/(\w+))?$/, () => go("/app"));
 route(/^\/study(?:\/([\w-]+))?$/, authed((id) => studyView(id)));
 route(/^\/library$/, authed(() => libraryView()));
+route(/^\/voice(?:\/(\w+))?$/, authed((t) => voiceView(t ?? "tts")));
+route(/^\/services$/, authed(() => servicesView()));
 
 async function onSession(session) {
   state.session = session;

@@ -67,7 +67,7 @@ export async function settingsView(tab = "general") {
     const rate = h("input", { type: "range", min: "0.7", max: "1.5", step: "0.05", value: state.settings.voiceRate ?? 1, "aria-label": "Tezlik" });
     rate.onchange = async () => { await saveSettings({ voiceRate: Number(rate.value) }); toast("Saqlandi"); };
     const { data: myVoices } = await sb.from("voices").select("*").order("created_at", { ascending: false });
-    const cloneOn = !!String(state.appSettings.clone_url ?? "").trim();
+    const cloneOn = !!(String(state.appSettings.clone_url ?? "").trim() || String(state.appSettings.voicestudio_url ?? "").trim());
     // Klon server ulanmaguncha klon ovoz tanlovda ko'rinmaydi (TZ-06/19, B10)
     const voiceOpts = [...VOICES, ...(cloneOn ? (myVoices ?? []).map((v) => ["clone:" + v.id, "🎙 " + v.name + " (klon)"]) : [])];
     body.append(H("Ovoz", "Javoblarni o‘qish, ovozli suhbat va videolardagi diktor ovozi."),

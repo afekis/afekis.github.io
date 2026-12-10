@@ -96,14 +96,15 @@ export async function jobsPanel(box, { onlyLive = false } = {}) {
 }
 
 export async function libraryView() {
-  const view = shell("library", "Kutubxona");
+  const view = shell("library", "Loyihalar");
   const wrap = h("div", { class: "wrap" });
   view.append(wrap);
-  let tab = sessionStorage.getItem("afeks-lib-tab") || "all", items = [], term = "";
+  let tab = sessionStorage.getItem("afeks-lib-tab") || "all", items = [], term = (sessionStorage.getItem("afeks-lib-q") ?? "").toLowerCase();
+  sessionStorage.removeItem("afeks-lib-q");
   const grid = h("div", { class: "lib-grid" }, h("div", { class: "spinner" }));
   const jobsBox = h("div", { class: "col", style: { gap: "8px" } });
   const tabs = h("div", { class: "tabs", role: "tablist" });
-  const search = h("input", { class: "input", type: "search", placeholder: "Kutubxonadan qidirish…", "aria-label": "Qidirish", oninput: (e) => { term = e.target.value.trim().toLowerCase(); draw(); } });
+  const search = h("input", { class: "input", type: "search", placeholder: "Kutubxonadan qidirish…", "aria-label": "Qidirish", value: term, oninput: (e) => { term = e.target.value.trim().toLowerCase(); draw(); } });
   const draw = () => {
     tabs.replaceChildren(...TABS.map(([k, l]) => h("button", { type: "button", role: "tab", class: tab === k ? "on" : "", onclick: () => { tab = k; sessionStorage.setItem("afeks-lib-tab", k); draw(); } },
       l, h("small", { class: "muted" }, " " + (k === "all" ? items.length : items.filter((x) => x.kind === k).length)))));
@@ -112,7 +113,7 @@ export async function libraryView() {
   };
   wrap.append(
     h("div", { class: "row", style: { alignItems: "flex-end", marginBottom: "6px" } },
-      h("div", { class: "col", style: { gap: "4px" } }, h("h1", { style: { margin: 0 } }, "Kutubxona"),
+      h("div", { class: "col", style: { gap: "4px" } }, h("h1", { style: { margin: 0 } }, "Loyihalar"),
         h("p", { class: "muted", style: { margin: 0 } }, "Barcha chat, prezentatsiya, assignment, dars, rasm va videolaringiz bir joyda. Akkauntingizga kirgan har qanday qurilmada (telefon, kompyuter, ilova) shu yerdan davom ettirasiz.")),
       h("span", { class: "spacer" }),
       h("button", { class: "btn", type: "button", onclick: () => libraryView() }, icon("refresh"), "Yangilash")),
