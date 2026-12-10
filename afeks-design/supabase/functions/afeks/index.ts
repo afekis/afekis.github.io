@@ -5,6 +5,7 @@ import {
   withTimeout, errText, uploadMedia, b64ToBytes, bytesToB64, MODEL_NAMES, MODEL_MIN, MODEL_ROLE, modelAllowed, normModel, OPENAI_COMPAT, baseOf, hasKey, coolDown, isCool, type Step,
 } from "./lib.ts";
 import { completeChain, completeOnce, streamChain, parseJsonLoose, type Msg } from "./llm.ts";
+import { webImages } from "./webimages.ts";
 import { webResearch, verifiedResearch, wikiSearch, type Source, type ResearchResult } from "./search.ts";
 
 const sse = (gen: (send: (o: unknown) => void) => Promise<void>) => {
@@ -276,10 +277,31 @@ async function routeAssetImage(req: Request, uid: string, kind: "slide_image" | 
   // Bu rasmlar prezentatsiya/video ishining bir qismi (alohida limit yo'q), suiiste'moldan himoya: 40 daqiqada 60 tagacha
   const { count } = await db.from("generations").select("id", { count: "exact", head: true }).eq("user_id", uid).eq("kind", kind).gte("created_at", new Date(Date.now() - 40 * 60_000).toISOString());
   if ((count ?? 0) >= 60) return json({ error: "Bu ish uchun rasmlar soni chegarasiga yetildi." }, 429);
+  // 1) Internetdan real rasm (ochiq litsenziyali) — tez va GPU kvotasiga bog'liq emas
+  const q = String(body.query ?? "").trim();
+  if (q && body.source !== "ai") {
+    try {
+      const found = await webImages(q, 4, Array.isArray(body.exclude) ? body.exclude.map(String).slice(0, 40) : []);
+      for (const im of found) {
+        try {
+          const r = await fetch(im.url, { headers: { "User-Agent": "AFEKS-Design/1.0" }, signal: AbortSignal.timeout(15000) });
+          const ct = r.headers.get("content-type") ?? "";
+          if (!r.ok || !ct.startsWith("image/")) continue;
+          const bytes = new Uint8Array(await r.arrayBuffer());
+          if (bytes.length < 20_000 || bytes.length > 12_000_000) continue;
+          const url = await uploadMedia(uid, bytes, ct, ct.includes("png") ? "png" : ct.includes("webp") ? "webp" : "jpg", kind);
+          await logGen({ user_id: uid, kind, status: "ok", provider: "web:" + im.provider, model: "search", prompt: q, result_url: url });
+          return json({ url, origin: im.url, credit: { author: im.author, license: im.license, source_url: im.source_url, provider: im.provider, title: im.title } });
+        } catch { /* keyingisi */ }
+      }
+    } catch (e) { console.warn("web images", errText(e)); }
+    if (body.source === "web") return json({ error: "Bu mavzu bo‘yicha mos rasm topilmadi. Boshqa so‘z bilan qidiring yoki AI bilan chizdiring.", code: "no_image" }, 404);
+  }
+  // 2) Topilmasa — AI bilan chizish
   try {
     const r = await makeImage(uid, String(body.prompt ?? "abstract background").slice(0, 1500), body.aspect ?? "16:9", kind);
-    return json({ url: r.url });
-  } catch (e) { return json({ error: "Rasm chizish bosqichida xato. Qayta urinib ko‘ring.", stage: "image", retry: true }, 502); }
+    return json({ url: r.url, credit: { provider: "AI", author: "AFEKS AI", license: "AI yaratgan" } });
+  } catch (e) { return json({ error: errText(e).includes("kvota") ? errText(e) : "Rasm chizish bosqichida xato. Qayta urinib ko‘ring.", stage: "image", retry: true }, 502); }
 }
 
 // ================================================================ PREZENTATSIYA (ko'z oldida, NDJSON stream)
@@ -313,7 +335,7 @@ async function routeSlidesStream(req: Request, uid: string) {
     const sys = `Siz Gamma.app darajasidagi prezentatsiya dizayneri va ssenariy muallifisiz.
 Natijani NDJSON ko'rinishida qaytaring: HAR BIR QATOR — bitta to'liq JSON obyekt, boshqa hech narsa yozmang (markdown, izoh, \`\`\` yo'q).
 1-qator: {"type":"deck","title":"...","subtitle":"..."}
-Keyin ${count} ta qator: {"type":"slide","layout":"cover|split|split-left|full|cards|stats|quote|timeline|text|closing","title":"...","subtitle":"...","bullets":["..."],"cards":[{"title":"...","text":"..."}],"stats":[{"value":"...","label":"..."}],"quote":"...","narration":"diktor matni 2-4 tabiiy gap","image_prompt":"English photo prompt that precisely matches THIS slide's content, ${body.style ?? "cinematic natural photo, soft light"}, no text"}
+Keyin ${count} ta qator: {"type":"slide","layout":"cover|split|split-left|full|cards|stats|quote|timeline|text|closing","title":"...","subtitle":"...","bullets":["..."],"cards":[{"title":"...","text":"..."}],"stats":[{"value":"...","label":"..."}],"quote":"...","narration":"diktor matni 2-4 tabiiy gap","image_prompt":"English photo prompt that precisely matches THIS slide's content, ${body.style ?? "cinematic natural photo, soft light"}, no text","image_query":"2-5 English keywords to find a REAL photo of this slide's subject in a photo archive (e.g. 'Registan Samarkand madrasa', 'photosynthesis leaf chloroplast')"}
 Qoidalar: til — ${body.language ?? "o'zbek (lotin)"}. Birinchi slayd layout=cover, oxirgisi layout=closing. Layoutlarni almashtirib ishlating. Har slayd BITTA asosiy fikrga xizmat qilsin, sarlavha shu fikrni aniq aytsin. Har slaydda 2-4 qisqa band yoki 3 ta karta; to'liq gaplar, chala jumla yo'q.
 "stats" maketini FAQAT manbada bor, birligi, davri va ma'nosi aniq raqamlar uchun ishlating (masalan "2023-yilda 36 mln aholi"). "90%" kabi kontekstsiz yoki manbasiz foiz, "Har yili" kabi raqam bo'lmagan qiymat stats'ga QO'YILMASIN — bunday holda "cards" ishlating.
 image_prompt aniq bo'lsin: obyektlar, soni, joy/davr, uslub; formula, raqam va yozuvlarni rasmga yozdirmang.
@@ -1349,6 +1371,18 @@ Deno.serve(async (req) => {
         try { const r = await fetch("https://huggingface.co/api/whoami-v2", { headers: { Authorization: `Bearer ${env("HF_TOKEN")}` } }); const d = await r.json(); out.hf = { name: d.name, plan: d.isPro ? "PRO" : "free", type: d.type, role: d.auth?.accessToken?.role }; } catch (e) { out.hf = errText(e); }
         return json(out);
       }
+      if (route === "or-catalog") {
+        const b = await req.json();
+        const r = await fetch("https://openrouter.ai/api/v1/models?output_modalities=all", { headers: { Authorization: `Bearer ${env("OPENROUTER_API_KEY")}` } });
+        const d = await r.json();
+        const all = (d.data ?? []) as any[];
+        const want = (b.ids ?? []) as string[];
+        const kw = (b.kw ?? []) as string[];
+        const pick = (m: any) => ({ id: m.id, in: m.pricing?.prompt, out: m.pricing?.completion, img: m.pricing?.image, ctx: m.context_length, mod: m.architecture?.output_modalities });
+        return json({ total: all.length, found: want.map((id) => { const m = all.find((x) => x.id === id); return m ? pick(m) : { id, missing: true, similar: all.filter((x) => x.id.split("/")[0] === id.split("/")[0]).map((x) => x.id).slice(0, 12) }; }),
+          kw: kw.map((k) => ({ k, ids: all.filter((x) => x.id.toLowerCase().includes(k)).map(pick).slice(0, 15) })) });
+      }
+      if (route === "img-search-test") { const b = await req.json(); return json(await webImages(String(b.q ?? "Registan Samarkand"), 5)); }
       if (route === "study-test") return await routeStudy(req, adm!.id);
       if (route === "study-build-test") return await routeStudyBuild(req, adm!.id);
       if (route === "study-grade-test") return await routeStudyGrade(req, adm!.id);
