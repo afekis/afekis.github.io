@@ -897,16 +897,6 @@ h2:hover>.sec-redo,.sec-redo:focus-visible{opacity:1}
 .qs-item{display:flex;align-items:center;gap:10px;padding:9px 10px;border-radius:10px;color:var(--ink);text-decoration:none}
 .qs-item:hover,.qs-item:focus-visible{background:var(--bg2);outline:0}
 
-/* Xizmatlar markazi */
-.svc-group{margin-bottom:22px}
-.svc-grid{display:grid;gap:12px;grid-template-columns:repeat(auto-fill,minmax(250px,1fr))}
-.svc-card{display:flex;gap:12px;align-items:flex-start;padding:16px;border:1px solid var(--line);border-radius:var(--r2);background:var(--bg);color:inherit;text-decoration:none;transition:border-color .15s,transform .15s}
-.svc-card:hover{border-color:var(--accent);transform:translateY(-1px)}
-.svc-ic{display:grid;place-items:center;width:42px;height:42px;flex:none;border-radius:12px;background:var(--accent-soft);color:var(--accent)}
-.svc-lim{font-weight:600;color:var(--accent)}
-.svc-servers{display:grid;gap:8px;grid-template-columns:repeat(auto-fill,minmax(300px,1fr))}
-.svc-srv{display:flex;align-items:center;gap:10px;padding:12px 14px;border:1px solid var(--line);border-radius:12px}
-
 /* Ovoz studiyasi (ElevenLabs uslubida) */
 .vs-head{display:flex;align-items:flex-end;gap:12px;flex-wrap:wrap;margin-bottom:14px}
 .vs-status{display:inline-flex;align-items:center;gap:7px;font-size:13px;font-weight:600;color:var(--muted);padding:5px 11px;border-radius:999px;border:1px solid var(--line)}

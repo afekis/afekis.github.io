@@ -1,0 +1,73 @@
+# AFEKS Design — o'z serverlar to'plami (bitta buyruq bilan):
+#   • SearXNG qidiruv (chat, tezkor izlanish, rasmlar)      → tunnel-search
+#   • VoiceStudio / OmniVoice ovoz klonlash va TTS          → tunnel-voice
+#   • (ixtiyoriy) Remotion/Blender/Python render serveri    → tunnel-render   [--profile render]
+# Kalitlar .env faylida (.env.example dan nusxa oling). Ishga tushirish: start-windows.bat yoki ./start.sh
+services:
+  # ---------------- SearXNG
+  searxng:
+    image: searxng/searxng:latest
+    restart: unless-stopped
+    environment:
+      - SEARXNG_SECRET=${SEARXNG_SECRET:?SEARXNG_SECRET ni .env ga yozing}
+      - SEARXNG_BASE_URL=http://localhost:8080/
+    volumes:
+      - ./searxng/settings.yml:/etc/searxng/settings.yml:ro
+
+  search-gate: # faqat X-Searx-Key bilan kelgan so'rovlar o'tadi
+    image: caddy:2-alpine
+    restart: unless-stopped
+    environment:
+      - SEARX_KEY=${SEARX_KEY:?SEARX_KEY ni .env ga yozing}
+    volumes:
+      - ./searxng/Caddyfile:/etc/caddy/Caddyfile:ro
+    ports:
+      - "127.0.0.1:8080:8080"
+    depends_on: [searxng]
+
+  tunnel-search:
+    image: cloudflare/cloudflared:latest
+    restart: unless-stopped
+    command: tunnel --no-autoupdate --url http://search-gate:8080
+    depends_on: [search-gate]
+
+  # ---------------- VoiceStudio (OmniVoice)
+  voicestudio:
+    image: ghcr.io/voicestudio-labs/voicestudio:stable
+    restart: unless-stopped
+    environment:
+      - OMNIVOICE_API_KEY=${OMNIVOICE_API_KEY:?OMNIVOICE_API_KEY ni .env ga yozing}
+      - OMNIVOICE_BIND_HOST=0.0.0.0
+      - OMNIVOICE_DATA_DIR=/app/omnivoice_data
+    ports:
+      - "127.0.0.1:3900:3900"
+    volumes:
+      - omnivoice-data:/app/omnivoice_data
+      - hf-cache:/root/.cache/huggingface
+
+  tunnel-voice:
+    image: cloudflare/cloudflared:latest
+    restart: unless-stopped
+    command: tunnel --no-autoupdate --url http://voicestudio:3900 --http-host-header localhost
+    depends_on: [voicestudio]
+
+  # ---------------- Render serveri (ixtiyoriy, og'ir: Node + Chromium + Blender)
+  render:
+    profiles: ["render"]
+    build: ../render-server
+    restart: unless-stopped
+    environment:
+      - RENDER_KEY=${RENDER_KEY:-}
+    ports:
+      - "127.0.0.1:7860:7860"
+
+  tunnel-render:
+    profiles: ["render"]
+    image: cloudflare/cloudflared:latest
+    restart: unless-stopped
+    command: tunnel --no-autoupdate --url http://render:7860
+    depends_on: [render]
+
+volumes:
+  omnivoice-data:
+  hf-cache:

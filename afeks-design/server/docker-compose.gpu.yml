@@ -1,4 +1,4 @@
-# NVIDIA GPU uchun qo'shimcha (nvidia-container-toolkit kerak)
+# NVIDIA GPU bo'lsa VoiceStudio uchun (nvidia-container-toolkit kerak). start skriptlari o'zi qo'shadi.
 services:
   voicestudio:
     deploy:

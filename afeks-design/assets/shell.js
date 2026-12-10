@@ -67,15 +67,13 @@ function sidebar(active) {
       h("button", { class: "nav-item", type: "button", onclick: () => go("/app") }, icon("plus"), h("span", { class: "t" }, "Yangi")),
       h("button", { class: "nav-item", type: "button", onclick: () => quickSearch() }, icon("search"), h("span", { class: "t" }, "Qidirish")),
       navItem("/library", "folder", "Loyihalar", active === "library"),
-      navItem("/services", "bolt", "Xizmatlar", active === "services"),
-      h("a", { class: "nav-item" + (active === "voice" ? " on" : ""), href: "#/voice" }, icon("wave"), h("span", { class: "t" }, "Ovoz studiyasi"), h("span", { class: "nav-badge" }, "Yangi"))),
-    h("div", { class: "nav-sec" }, h("span", {}, "Studiya"),
       navItem("/app", "chat", "Chat", active === "chat"),
       navItem("/image", "image", "Rasmlar", active === "image"),
       navItem("/video", "video", "Video", active === "video"),
       navItem("/slides", "slides", "Prezentatsiya", active === "slides"),
       navItem("/assignments", "book", "Assignmentlar", active === "assign"),
-      h("a", { class: "nav-item" + (active === "study" ? " on" : ""), href: "#/study" }, icon("star"), h("span", { class: "t" }, "Study"), h("span", { class: "nav-badge" }, "Beta"))),
+      h("a", { class: "nav-item" + (active === "study" ? " on" : ""), href: "#/study" }, icon("star"), h("span", { class: "t" }, "Study"), h("span", { class: "nav-badge" }, "Beta")),
+      h("a", { class: "nav-item" + (active === "voice" ? " on" : ""), href: "#/voice" }, icon("wave"), h("span", { class: "t" }, "Ovoz studiyasi"), h("span", { class: "nav-badge" }, "Yangi"))),
     chatList,
     h("div", { class: "side-foot" },
       plan === "free" ? h("a", { class: "upgrade", href: "#/settings/billing" }, icon("bolt"), h("span", {}, h("b", {}, "Pro’ga o‘tish"), h("small", {}, "Kuchliroq modellar va ko‘proq limit"))) : null,
@@ -89,7 +87,7 @@ function sidebar(active) {
 
 /** Tezkor qidiruv: chatlar, xizmatlar va kutubxona bo'yicha. */
 export function quickSearch() {
-  const SERV = [["/app", "chat", "Chat"], ["/image", "image", "Rasmlar"], ["/video", "video", "Video"], ["/slides", "slides", "Prezentatsiya"], ["/assignments", "book", "Assignmentlar"], ["/study", "star", "Study"], ["/voice", "wave", "Ovoz studiyasi"], ["/library", "folder", "Loyihalar"], ["/services", "bolt", "Xizmatlar"], ["/settings", "settings", "Sozlamalar"]];
+  const SERV = [["/app", "chat", "Chat"], ["/image", "image", "Rasmlar"], ["/video", "video", "Video"], ["/slides", "slides", "Prezentatsiya"], ["/assignments", "book", "Assignmentlar"], ["/study", "star", "Study"], ["/voice", "wave", "Ovoz studiyasi"], ["/library", "folder", "Loyihalar"], ["/settings", "settings", "Sozlamalar"]];
   const bg = h("div", { class: "modal-bg qs-bg", onclick: (e) => { if (e.target === bg) bg.remove(); } });
   const list = h("div", { class: "qs-list", role: "listbox" });
   const inp = h("input", { class: "qs-input", placeholder: "Chat, xizmat yoki loyihani qidiring…", "aria-label": "Qidirish" });
