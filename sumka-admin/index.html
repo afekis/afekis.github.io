@@ -336,7 +336,7 @@ const fromRow=r=>({id:r.id,name:r.name,cat:r.cat,price:r.price,discount:r.discou
 async function sync(){if(!sb)return;try{
   const [p,s]=await Promise.all([sb.from('products').select('*').order('sort').order('created_at'),sb.from('settings').select('*').eq('id',1).single()]);
   if(p.error||s.error)throw p.error||s.error;const st=s.data;
-  D.products=p.data.map(fromRow);D.settings={...D.settings,name:st.name,tag:st.tag,telegram:st.telegram,phone:st.phone,saleEnd:Date.parse(st.sale_end),cats:st.cats||[],pickup:st.pickup_addr,feeT:st.fee_tashkent,feeR:st.fee_region,perKm:st.fee_per_km,oLat:+st.origin_lat,oLng:+st.origin_lng};
+  D.products=p.data.map(fromRow);D.settings={...D.settings,name:st.name,tag:st.tag,telegram:st.telegram,phone:st.phone,saleEnd:Date.parse(st.sale_end),cats:st.cats||[],pickup:st.pickup_addr,feeT:st.fee_tashkent,feeR:st.fee_region,perKm:st.fee_per_km,payme:st.payme_merchant||'',paymeTest:!!st.payme_test,oLat:+st.origin_lat,oLng:+st.origin_lng};
   save(KCACHE,{products:D.products,settings:D.settings});rerender()}catch(e){console.warn('sync',e)}}
 function rerender(){if(ADMIN_PAGE){if(!edit)renderAdmin()}else if(!stack.length)({home:renderHome,search:renderSearch,cats:renderCats,cart:renderCart,prof:renderProf})[tabNow]();updBadge()}
 let tabNow='home',hCat='Hammasi',sCat='',query='',slide=0,autoI;
@@ -487,6 +487,11 @@ function winCheckout(){const l=items();if(!l.length)return;const dv={type:'deliv
   <h2 style="font-size:20px;margin-top:6px">Ma'lumotlaringiz</h2>
   <label class="f">Ismingiz<input required id="oN" autocomplete="name" value="${esc(U.name)}"></label>
   <label class="f">Telefon<input required id="oP" type="tel" placeholder="+998 90 123 45 67" autocomplete="tel" pattern="[+]?[0-9 ()-]{9,18}" title="Masalan: +998 90 123 45 67" value="${esc(U.phone)}"></label>
+  <div id="payBox" class="${D.settings.payme?'':'hidden'}" style="display:grid;gap:10px"><h2 style="font-size:20px;margin-top:6px">To'lov usuli</h2>
+  <div class="dopt" id="pOpts">
+    <label class="dcard"><input type="radio" name="pm" value="payme" ${D.settings.payme?'checked':''}><span><b>Payme orqali hozir to'lash</b><small>Karta bilan onlayn, xavfsiz</small></span></label>
+    <label class="dcard"><input type="radio" name="pm" value="cash" ${D.settings.payme?'':'checked'}><span><b>Qabul qilganda to'lash</b><small>Naqd yoki karta orqali</small></span></label>
+  </div></div>
   <label class="f">Izoh (ixtiyoriy)<textarea id="oC" rows="2"></textarea></label>
   <div class="sum"><div><span>Mahsulotlar</span><span class="price">${fmt(total())}</span></div><div><span id="sDl">Yetkazish</span><span class="price" id="sDf"></span></div><div class="t"><b>Jami</b><b class="price" id="sTot"></b></div></div>
   </form></div>`,
@@ -521,10 +526,13 @@ function winCheckout(){const l=items();if(!l.length)return;const dv={type:'deliv
       U={name:$w('#oN').value.trim(),phone:$w('#oP').value.trim(),address:pick?U.address:addr};save(KU,U);
       const fee=delivFee(dv)||0;const delivery={type:dv.type,method:delivName(dv),region:pick?'':dv.region,fee,lat:dv.lat,lng:dv.lng,km:(dv.lat!=null&&!pick)?kmTo(dv):null};
       const o={id:'B'+Date.now().toString(36).toUpperCase().slice(-5)+Math.random().toString(36).slice(2,4).toUpperCase(),items:items().map(c=>({pid:c.id,name:c.p.name,qty:c.qty,price:final(c.p)})),total:total()+fee,name:U.name,phone:U.phone,address:addr,delivery,note:$w('#oC').value.trim(),date:Date.now(),status:'Yangi'};
-      o.sent=false;
-      if(sb){const {error}=await sb.from('orders').insert({id:o.id,items:o.items,total:Math.round(o.total),name:o.name,phone:o.phone,address:o.address,note:o.note,sent:false,delivery});
-        if(error)console.warn('order',error);else{const res=await notifyFn({id:o.id});o.sent=!!(res&&res.ok)}}
+      o.sent=false;o.total=Math.round(o.total);const pmEl=$w('input[name=pm]:checked');o.pay=(D.settings.payme&&pmEl&&pmEl.value==='payme')?'payme':'cash';o.paid=false;let saved=false;
+      if(sb){const {error}=await sb.from('orders').insert({id:o.id,items:o.items,total:o.total,name:o.name,phone:o.phone,address:o.address,note:o.note,sent:false,delivery,pay_method:o.pay});
+        if(error)console.warn('order',error);else{saved=true;const res=await notifyFn({id:o.id});o.sent=!!(res&&res.ok)}}
       D.orders.unshift(o);persist();cart=[];save(KC,cart);updBadge();renderCart();
+      if(o.pay==='payme'&&saved){const ret=location.origin+location.pathname+'?paid='+o.id;
+        const q=`m=${D.settings.payme};ac.order_id=${o.id};a=${o.total*100};l=uz;c=${ret}`;
+        location.href=(D.settings.paymeTest?'https://checkout.test.paycom.uz/':'https://checkout.paycom.uz/')+btoa(q);return}
       closeAll();setTimeout(()=>winDone(o),RED?0:360)}})}
 function winDone(o){
   const msg=`Yangi buyurtma ${o.id}\n${o.items.map(i=>`• ${i.name} × ${i.qty} = ${fmt(i.price*i.qty)}`).join('\n')}${o.delivery?`\nYetkazish: ${o.delivery.method}${o.delivery.region?' ('+o.delivery.region+')':''} — ${o.delivery.fee?fmt(o.delivery.fee):'bepul'}`:''}\nJami: ${fmt(o.total)}\nIsm: ${o.name}\nTel: ${o.phone}\nManzil: ${o.address}${o.delivery&&o.delivery.lat!=null?'\nLokatsiya: '+mapUrl(o.delivery):''}${o.note?'\nIzoh: '+o.note:''}`;
@@ -547,8 +555,8 @@ $('#profBody').onclick=e=>{const b=e.target.closest('[data-pw]');if(!b)return;co
   if(k==='admin'){location.hash='admin';return}
   if(k==='edit')win("Ma'lumotlarim",`<form id="uF" class="pad" style="display:grid;gap:12px"><label class="f">Ism<input id="uN" value="${esc(U.name)}" autocomplete="name"></label><label class="f">Telefon<input id="uP" type="tel" value="${esc(U.phone)}" autocomplete="tel" placeholder="+998 …"></label><label class="f">Manzil<input id="uA" value="${esc(U.address)}" autocomplete="street-address"></label><p class="note" style="margin:0">Buyurtma berishda avtomatik to'ldiriladi.</p></form>`,`<button class="btn w" form="uF">Saqlash</button>`,
     w=>{w.querySelector('#uF').onsubmit=ev=>{ev.preventDefault();U={name:w.querySelector('#uN').value.trim(),phone:w.querySelector('#uP').value.trim(),address:w.querySelector('#uA').value.trim()};save(KU,U);renderProf();toast('Saqlandi');back()}});
-  if(k==='orders'){if(sb&&D.orders.length)sb.rpc('order_status',{ids:D.orders.slice(0,50).map(o=>o.id)}).then(({data})=>{if(!data)return;let ch=false;data.forEach(x=>{const o=D.orders.find(y=>y.id===x.id);if(o&&o.status!==x.status){o.status=x.status;ch=true}});if(ch){persist();const w=stack[stack.length-1];if(w)w.querySelectorAll('[data-od]').forEach(b=>{const o=D.orders.find(y=>y.id===b.dataset.od);const s=b.querySelector('.st');if(o&&s)s.textContent=o.status})}});}
-  if(k==='orders')win('Buyurtmalarim',`<div class="pad">${D.orders.length?D.orders.map(o=>`<button class="menu" style="width:100%;margin:0 0 10px;padding:14px;display:grid;gap:8px;text-align:left;background:var(--card);cursor:pointer" data-od="${esc(o.id)}"><div style="display:flex;justify-content:space-between;gap:8px"><b>${esc(o.id)}</b><span class="st">${esc(o.status)}</span></div><div class="oi">${o.items.slice(0,5).map(i=>`<img src="${esc(img0(prod(i.pid)))}" alt="">`).join('')}</div><div style="display:flex;justify-content:space-between;gap:8px"><span class="note">${new Date(o.date).toLocaleDateString('ru-RU')}</span><b class="price">${fmt(o.total)}</b></div></button>`).join(''):'<div class="empty">Hali buyurtma bermagansiz.</div>'}</div>`,'',
+  if(k==='orders'){if(sb&&D.orders.length)sb.rpc('order_status',{ids:D.orders.slice(0,50).map(o=>o.id)}).then(({data})=>{if(!data)return;let ch=false;data.forEach(x=>{const o=D.orders.find(y=>y.id===x.id);if(o&&(o.status!==x.status||o.paid!==x.paid)){o.status=x.status;o.paid=x.paid;ch=true}});if(ch){persist();const w=stack[stack.length-1];if(w)w.querySelectorAll('[data-od]').forEach(b=>{const o=D.orders.find(y=>y.id===b.dataset.od);const s=b.querySelector('.st');if(o&&s)s.textContent=o.status})}});}
+  if(k==='orders')win('Buyurtmalarim',`<div class="pad">${D.orders.length?D.orders.map(o=>`<button class="menu" style="width:100%;margin:0 0 10px;padding:14px;display:grid;gap:8px;text-align:left;background:var(--card);cursor:pointer" data-od="${esc(o.id)}"><div style="display:flex;justify-content:space-between;gap:8px"><b>${esc(o.id)}</b><span class="st">${o.paid?"To'langan ✓ · ":''}${esc(o.status)}</span></div><div class="oi">${o.items.slice(0,5).map(i=>`<img src="${esc(img0(prod(i.pid)))}" alt="">`).join('')}</div><div style="display:flex;justify-content:space-between;gap:8px"><span class="note">${new Date(o.date).toLocaleDateString('ru-RU')}</span><b class="price">${fmt(o.total)}</b></div></button>`).join(''):'<div class="empty">Hali buyurtma bermagansiz.</div>'}</div>`,'',
     w=>w.onclick=ev=>{const b=ev.target.closest('[data-od]');if(!b)return;const o=D.orders.find(x=>x.id===b.dataset.od);
       win(o.id,`<div class="pad">${o.items.map(i=>`<div class="oline"><img src="${esc(img0(prod(i.pid)))}" alt=""><div><b style="font-size:15px">${esc(i.name)}</b><br><span class="note">${i.qty} dona × ${fmt(i.price)}</span></div><span class="price">${fmt(i.price*i.qty)}</span></div>`).join('')}<div class="sum"><div><span>Holat</span><b>${esc(o.status)}</b></div><div><span>Manzil</span><span>${esc(o.address)}</span></div><div class="t"><b>Jami</b><b class="price">${fmt(o.total)}</b></div></div></div>`)});
   if(k==='about')win('Biz haqimizda',`<div class="pad" style="display:grid;gap:12px"><h2 style="font-size:34px;font-family:'Great Vibes',cursive;color:var(--plum)">${esc(D.settings.name)}</h2><p style="margin:0">${esc(D.settings.tag)}. Har hafta yangi chegirmalar, Toshkent bo'ylab yetkazib berish.</p>${D.settings.phone?`<p style="margin:0">Telefon: <b>${esc(D.settings.phone)}</b></p>`:''}${D.settings.telegram?`<p style="margin:0">Telegram: <b>@${esc(D.settings.telegram)}</b></p>`:''}</div>`);
@@ -623,7 +631,7 @@ async function renderAdmin(){
     if(tab!=='ord')return;if(error){b.innerHTML=busy('Xato: '+error.message);return}aOrders=data;
     const ST=['Yangi','Qabul qilindi','Yetkazilmoqda','Yetkazildi','Bekor'];
     b.innerHTML=`<div class="tools" style="margin-top:0"><h2 style="font-size:28px">Buyurtmalar (${aOrders.length})</h2><button class="btn alt" id="oRef">Yangilash</button></div>
-    ${aOrders.length?`<table class="stack"><thead><tr><th>№</th><th>Sana</th><th>Mijoz</th><th>Mahsulotlar</th><th>Jami</th><th>Holat</th></tr></thead><tbody>${aOrders.map(o=>`<tr><td><b>${esc(o.id)}</b>${o.sent?'<br><span class="note">botga yuborildi ✓</span>':''}</td><td>${esc(new Date(o.created_at).toLocaleString('ru-RU'))}</td>
+    ${aOrders.length?`<table class="stack"><thead><tr><th>№</th><th>Sana</th><th>Mijoz</th><th>Mahsulotlar</th><th>Jami</th><th>Holat</th></tr></thead><tbody>${aOrders.map(o=>`<tr><td><b>${esc(o.id)}</b>${o.pay_method==='payme'?(o.paid?'<br><b style="color:var(--ok)">Payme: to\'landi ✓</b>':'<br><span class="note">Payme: kutilmoqda</span>'):'<br><span class="note">Qabul qilganda to\'lov</span>'}${o.sent?'<br><span class="note">botga yuborildi ✓</span>':''}</td><td>${esc(new Date(o.created_at).toLocaleString('ru-RU'))}</td>
     <td>${esc(o.name)}<br><a href="tel:${esc(String(o.phone).replace(/[^\d+]/g,''))}">${esc(o.phone)}</a><br><span class="note">${esc(o.address)}</span>${o.delivery&&o.delivery.method?`<br><b style="font-size:13px">🚚 ${esc(o.delivery.method)}${o.delivery.region?' · '+esc(o.delivery.region):''} · ${o.delivery.fee?fmt(o.delivery.fee):'bepul'}</b>`:''}${o.delivery&&o.delivery.lat!=null?`<br><a href="${esc(mapUrl(o.delivery))}" target="_blank" rel="noopener">📍 Lokatsiya</a>`:''}${o.note?`<br><span class="note">💬 ${esc(o.note)}</span>`:''}</td>
     <td>${(o.items||[]).map(i=>`<div style="display:flex;gap:8px;align-items:center;margin:2px 0"><img src="${esc(img0(prod(i.pid)))}" alt="" style="width:40px;height:40px">${esc(i.name)} × ${Number(i.qty)||0}${SRC[i.pid]?` · <a href="${esc(SRC[i.pid].url)}" target="_blank" rel="noopener">AliExpress ↗</a>`:''}</div>`).join('')}</td><td class="n price">${fmt(o.total)}</td>
     <td><select class="inl" data-o="${esc(o.id)}">${ST.map(s=>`<option ${s===o.status?'selected':''}>${s}</option>`).join('')}</select></td></tr>`).join('')}</tbody></table>`:busy("Hali buyurtma yo'q.")}`;
@@ -644,11 +652,22 @@ async function renderAdmin(){
     <div class="f wide"><button class="btn">Saqlash</button></div></form>
     <hr style="border:0;border-top:1px solid var(--line);margin:24px 0"><h3 style="font-size:22px;margin-bottom:8px">Admin parolini o'zgartirish</h3>
     <form id="pwF" class="frm"><label class="f">Yangi parol<input id="nPw" type="password" autocomplete="new-password" minlength="4" required></label><div class="f">&nbsp;<button class="btn alt">Parolni yangilash</button></div></form>
+    <hr style="border:0;border-top:1px solid var(--line);margin:24px 0"><h3 style="font-size:22px;margin-bottom:8px">Payme to'lov</h3>
+    <p style="margin:0 0 10px">Holat: ${s.payme?'<b style="color:var(--ok)">Yoqilgan ✓</b>'+(s.paymeTest?' (sinov rejimi)':''):"<b style=\"color:var(--hot)\">O'chiq</b> — mijozlar faqat qabul qilganda to'laydi"}</p>
+    <p class="note" style="margin:0 0 10px">Payme kabinetida (merchant.payme.uz) kassa ochganda <b>Endpoint URL</b>ga shuni yozing: <code>${esc(SB_URL)}/functions/v1/payme</code> · hisob rekviziti nomi: <code>order_id</code></p>
+    <form id="pyF" class="frm"><label class="f wide">Kassa ID (merchant ID)<input id="pyM" value="${esc(s.payme||'')}" placeholder="masalan 65a1b2c3d4e5f6..."></label>
+    <label class="f">Kalit (KEY)<input id="pyK" type="password" autocomplete="off" placeholder="o'zgartirmaslik uchun bo'sh"></label>
+    <label class="f">Sinov kaliti (TEST KEY)<input id="pyT" type="password" autocomplete="off" placeholder="o'zgartirmaslik uchun bo'sh"></label>
+    <label class="chk wide"><input type="checkbox" id="pyX" ${s.paymeTest?'checked':''}> Sinov rejimi (checkout.test.paycom.uz)</label>
+    <div class="f wide"><span class="note" id="pyS"></span><button class="btn">Payme'ni saqlash</button></div></form>
     <hr style="border:0;border-top:1px solid var(--line);margin:24px 0"><h3 style="font-size:22px;margin-bottom:8px">Telegram bot</h3>
     <p style="margin:0 0 10px">Yangi admin qo'shish: u <b>@te_s_es_bot</b> ga kirib <b>/start</b> bosadi va pastdagi <b>bot parolini</b> yozadi — shundan keyin hamma buyurtmalar unga ham keladi. ID kerak emas.</p>
     <div id="botAdm" class="note">Yuklanmoqda…</div>
     <form id="bpF" class="frm" style="margin-top:12px"><label class="f">Bot paroli (adminlar botga kirishda yozadi)<input id="bPw" type="text" minlength="4" required placeholder="yangi parol"></label><div class="f">&nbsp;<button class="btn alt">Bot parolini yangilash</button></div></form>
     <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:12px"><button class="btn alt" id="tgTest">Hamma adminlarga sinov xabari</button></div><div id="tgOut" class="note" style="margin-top:10px"></div>`;
+    sb.rpc('payme_keys_set').then(({data})=>{if(data)$('#pyS').textContent=`Kalit: ${data.key?'saqlangan ✓':"yo'q"} · Sinov kaliti: ${data.test_key?'saqlangan ✓':"yo'q"}`});
+    $('#pyF').onsubmit=async e=>{e.preventDefault();const m=$('#pyM').value.trim();const {error}=await sb.rpc('set_payme',{p_merchant:m,p_key:$('#pyK').value,p_test_key:$('#pyT').value,p_test:$('#pyX').checked});
+      if(error)return toast('Xato: '+error.message);D.settings.payme=m;D.settings.paymeTest=$('#pyX').checked;toast(m?"Payme saqlandi — to'lov yoqildi":"Payme o'chirildi");renderAdmin()};
     const loadBA=async()=>{const {data,error}=await sb.from('bot_admins').select('*').order('created_at');const el=$('#botAdm');if(error){el.textContent='Xato: '+error.message;return}
       el.innerHTML=data.length?`<table class="stack"><thead><tr><th>Admin</th><th>Holat</th><th>Qo'shilgan</th><th></th></tr></thead><tbody>${data.map(a=>`<tr><td><b>${esc(a.name||'—')}</b>${a.username?'<br>@'+esc(a.username):''}</td><td>${a.active?'<b style="color:var(--ok)">Buyurtmalar keladi ✓</b>':a.tries>=5?'<b style="color:var(--hot)">Bloklangan</b>':a.awaiting?'Parol kutilmoqda':"To'xtatgan"}</td><td>${esc(new Date(a.created_at).toLocaleDateString('ru-RU'))}</td><td><button class="btn alt" style="min-height:40px" data-ba="${esc(a.chat_id)}">O'chirish</button></td></tr>`).join('')}</tbody></table>`:"Hali admin yo'q."};
     loadBA();$('#botAdm').onclick=e=>{const id=e.target.dataset.ba;if(!id)return;ask("Bu admin botdan o'chirilsinmi? Unga buyurtmalar kelmaydi.",async()=>{const {error}=await sb.from('bot_admins').delete().eq('chat_id',id);toast(error?'Xato: '+error.message:"O'chirildi");loadBA()})};
@@ -697,6 +716,13 @@ document.addEventListener('click',e=>{
 document.addEventListener('keydown',e=>{if(e.key==='Escape'){if(!$('#dOv').classList.contains('hidden'))close('dOv');else back()}});
 
 updBadge();route();tick();setInterval(tick,1000);
+/* Payme'dan qaytganda to'lov holatini ko'rsatish */
+{const pid=new URLSearchParams(location.search).get('paid');if(pid&&sb&&!ADMIN_PAGE){history.replaceState(null,'',location.pathname);
+  const show=async(n)=>{const {data}=await sb.rpc('order_status',{ids:[pid]});const x=data&&data[0];const o=D.orders.find(y=>y.id===pid);
+    if(x&&x.paid){if(o){o.paid=true;persist()}win("To'lov",`<div class="pad" style="text-align:center;display:grid;gap:12px;padding-top:30px"><div class="thx"><b>To'lov qabul qilindi ✓</b><span>Buyurtma raqami: <b>${esc(pid)}</b>. Tez orada admin siz bilan bog'lanadi.</span><b class="thx2">Xaridingiz uchun rahmat! ♡</b></div></div>`,`<button class="btn w" id="pOk">Xaridni davom ettirish</button>`,w=>w.querySelector('#pOk').onclick=back)}
+    else if(n<4)setTimeout(()=>show(n+1),2500);
+    else win("To'lov",`<div class="pad" style="text-align:center;display:grid;gap:12px;padding-top:30px"><div class="thx"><b>To'lov hali tasdiqlanmadi</b><span>Buyurtma ${esc(pid)} saqlangan. Agar to'lagan bo'lsangiz, bir necha daqiqada tasdiqlanadi — admin siz bilan bog'lanadi.</span></div></div>`,`<button class="btn w" id="pOk">Yopish</button>`,w=>w.querySelector('#pOk').onclick=back)};
+  show(0)}}
 /* pastga aylantirganda tepadagi nom yashirinadi, tepaga aylantirganda qaytadi */
 {let ly=0;addEventListener('scroll',()=>{const y=scrollY;if(Math.abs(y-ly)<6)return;document.body.classList.toggle('hdhide',y>ly&&y>70);ly=y},{passive:true})}
 if(sb){sync();sb.auth.getSession().then(async({data})=>{session=data.session;await checkAdmin();if(ADMIN_PAGE)renderAdmin()});
