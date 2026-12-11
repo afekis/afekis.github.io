@@ -999,6 +999,11 @@ QOIDALAR: days_left ≤ 21 → mode=daily, har kun uchun item (oxirgi kun — ye
       items: (P.items ?? []).slice(0, 60).map((x: any) => ({ date: String(x.date ?? "").slice(0, 10), title: String(x.title ?? "").slice(0, 90), tasks: (Array.isArray(x.tasks) ? x.tasks : []).slice(0, 5).map((t: any) => String(t).slice(0, 160)), minutes: Math.min(300, Math.max(10, Number(x.minutes) || 45)), type: String(x.type ?? "dars").slice(0, 20) })),
       created: today,
     };
+    // Sanalarni model emas, biz hisoblaymiz: bugundan boshlab kunma-kun yoki haftama-hafta (o'tgan sana chiqmasin)
+    const step = plan.mode === "daily" ? 1 : 7, t0 = new Date(today + "T00:00:00Z");
+    plan.items.forEach((it: any, k: number) => { it.date = new Date(t0.getTime() + k * step * 86400000).toISOString().slice(0, 10); });
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(plan.exam_date) || plan.exam_date < today) plan.exam_date = new Date(t0.getTime() + plan.items.length * step * 86400000).toISOString().slice(0, 10);
+    plan.days_left = Math.round((new Date(plan.exam_date + "T00:00:00Z").getTime() - t0.getTime()) / 86400000);
     d.plan = plan;
     await db.from("study_lessons").update({ data: d, updated_at: new Date().toISOString() }).eq("id", row.id);
     return json({ plan });
