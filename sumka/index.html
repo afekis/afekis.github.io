@@ -57,6 +57,8 @@ button,input,select,textarea{font:inherit;color:inherit}
 @keyframes fade{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
 .top{position:sticky;top:0;z-index:20;background:var(--bg);display:flex;align-items:center;gap:10px;padding:calc(12px + env(safe-area-inset-top)) 16px 10px;border-bottom:1px solid var(--line)}
 .top h1{font-size:28px;margin-right:auto}
+.scr>.top{transition:transform .28s ease}
+body.hdhide .scr>.top{transform:translateY(-110%)}
 .logo{font:400 32px/1 "Great Vibes",cursive;color:var(--plum);margin-right:auto}
 .ib{width:44px;height:44px;border-radius:50%;border:0;background:var(--blush);display:grid;place-items:center;cursor:pointer;position:relative;color:var(--ink);flex:none}
 .ib svg{width:22px;height:22px}
@@ -576,7 +578,7 @@ $('#profBody').onclick=e=>{const b=e.target.closest('[data-pw]');if(!b)return;co
 };
 
 /* ===== MENYU ===== */
-function setTab(t){if(!document.getElementById('s-'+t))return;closeAll();tabNow=t;
+function setTab(t){document.body.classList.remove('hdhide');if(!document.getElementById('s-'+t))return;closeAll();tabNow=t;
   document.querySelectorAll('.scr').forEach(s=>s.classList.toggle('on',s.id==='s-'+t));
   document.querySelectorAll('#tabbar button').forEach(b=>b.classList.toggle('on',b.dataset.tab===t));
   ({home:renderHome,search:renderSearch,cats:renderCats,cart:renderCart,prof:renderProf})[t]();window.scrollTo(0,0);
@@ -712,6 +714,8 @@ document.addEventListener('click',e=>{
 document.addEventListener('keydown',e=>{if(e.key==='Escape'){if(!$('#dOv').classList.contains('hidden'))close('dOv');else back()}});
 
 updBadge();route();tick();setInterval(tick,1000);
+/* pastga aylantirganda tepadagi nom yashirinadi, tepaga aylantirganda qaytadi */
+{let ly=0;addEventListener('scroll',()=>{const y=scrollY;if(Math.abs(y-ly)<6)return;document.body.classList.toggle('hdhide',y>ly&&y>70);ly=y},{passive:true})}
 if(sb){sync();sb.auth.getSession().then(async({data})=>{session=data.session;await checkAdmin();if(location.hash==='#admin')renderAdmin()});
   sb.auth.onAuthStateChange((_e,s)=>{session=s});document.addEventListener('visibilitychange',()=>{if(!document.hidden)sync()})}
 /* kirish */
