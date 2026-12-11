@@ -168,7 +168,6 @@ function Main() {
         setSupportMultipleWindows={false}
         overScrollMode="never"
         textZoom={100}
-        decelerationRate="normal"
         originWhitelist={["https://*", "blob:*", "data:*", "about:*"]}
       />
       {loading && !failed ? <View style={s.loader} pointerEvents="none"><ActivityIndicator size="large" color={ACCENT} /></View> : null}
