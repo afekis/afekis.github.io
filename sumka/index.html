@@ -207,6 +207,10 @@ button,input,select,textarea{font:inherit;color:inherit}
 .dcard:has(input:checked){border-color:var(--plum);background:var(--blush)}
 .dcard input{width:20px;height:20px;accent-color:var(--plum);flex:none}
 .dcard span{display:grid}.dcard small{color:var(--mute);font-size:13px}
+.locbox{display:grid;gap:10px;padding:14px;border:2px solid var(--plum);border-radius:16px;background:var(--blush)}
+.locbtn{min-height:58px;font-size:17px}
+.omap{height:290px;border-radius:12px;overflow:hidden;background:#e8e3e5;position:relative;z-index:0}
+.locst{font-size:14px;font-weight:600;color:var(--ink)}
 .dinfo{padding:12px 14px;border-radius:14px;background:var(--blush);font-size:15px}
 .oline{display:grid;grid-template-columns:64px minmax(0,1fr) auto;gap:12px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line)}
 .oline img{width:64px;height:64px;border-radius:12px;object-fit:cover;background:#fff}
@@ -468,6 +472,8 @@ const REGIONS=['Toshkent shahri','Toshkent viloyati','Andijon','Buxoro','Farg\'o
 const delivFee=d=>d.type==='pickup'?0:(d.region==='Toshkent shahri'?(D.settings.feeT??25000):(D.settings.feeR??35000));
 const delivName=d=>d.type==='pickup'?"O'zi olib ketadi":(d.region==='Toshkent shahri'?'Yandex orqali yetkazish':'BTS orqali jo\'natish');
 const mapUrl=d=>d.lat!=null?`https://yandex.uz/maps/?pt=${d.lng},${d.lat}&z=17&l=map`:'';
+const RC={'Toshkent shahri':[41.2995,69.2401],'Toshkent viloyati':[41.0450,69.3600],'Andijon':[40.7821,72.3442],'Buxoro':[39.7747,64.4286],"Farg'ona":[40.3864,71.7843],'Jizzax':[40.1158,67.8422],'Xorazm':[41.5500,60.6333],'Namangan':[41.0011,71.6683],'Navoiy':[40.1039,65.3739],'Qashqadaryo':[38.8606,65.7891],"Qoraqalpog'iston":[42.4531,59.6103],'Samarqand':[39.6542,66.9597],'Sirdaryo':[40.4897,68.7842],'Surxondaryo':[37.2242,67.2783]};
+let LP=null;function loadLeaflet(){if(window.L)return Promise.resolve(window.L);if(LP)return LP;LP=new Promise((res,rej)=>{const c=document.createElement('link');c.rel='stylesheet';c.href='https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css';document.head.appendChild(c);const s=document.createElement('script');s.src='https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js';s.onload=()=>res(window.L);s.onerror=()=>{LP=null;rej()};document.head.appendChild(s)});return LP}
 function winCheckout(){const l=items();if(!l.length)return;const dv={type:'delivery',region:'Toshkent shahri',lat:null,lng:null};
   win('Rasmiylashtirish',`<div class="pad"><h2 style="font-size:20px;margin-bottom:6px">Buyurtmangiz</h2>
   ${l.map(c=>`<div class="oline"><img src="${esc(img0(c.p))}" alt="${esc(c.p.name)}"><div><b style="font-size:15px">${esc(c.p.name)}</b><br><span class="note">${c.qty} dona × ${fmt(final(c.p))}</span></div><span class="price">${fmt(final(c.p)*c.qty)}</span></div>`).join('')}
@@ -480,8 +486,12 @@ function winCheckout(){const l=items();if(!l.length)return;const dv={type:'deliv
   <div id="dBox" style="display:grid;gap:12px">
     <label class="f">Hudud<select id="oR">${REGIONS.map(r=>`<option>${esc(r)}</option>`).join('')}</select></label>
     <div class="dinfo" id="dInfo"></div>
-    <button type="button" class="btn alt w" id="oLoc">📍 Lokatsiyamni yuborish</button>
-    <span class="note" id="locSt">Kuryer aniq joyni topishi uchun lokatsiyangizni yuboring.</span>
+    <div class="locbox">
+      <b style="font-size:17px">📍 Yetkazish joyini belgilang</b>
+      <button type="button" class="btn hot w locbtn" id="oLoc">📍 Mening joyimni aniqlash</button>
+      <div id="oMap" class="omap" aria-label="Xarita: joyni belgilash uchun bosing"></div>
+      <span class="locst" id="locSt">Tugmani bosing yoki xaritada uyingiz joyini barmog'ingiz bilan bosing.</span>
+    </div>
     <label class="f">Manzil (ko'cha, uy, xonadon, mo'ljal)<input id="oA" autocomplete="street-address" value="${esc(U.address)}"></label>
   </div>
   <div id="pBox" class="dinfo hidden"></div>
@@ -501,12 +511,22 @@ function winCheckout(){const l=items();if(!l.length)return;const dv={type:'deliv
         :`<b>BTS orqali jo'natish — ${fmt(delivFee(dv))}</b><br><span class="note">${esc(dv.region)}dagi BTS filialiga 2–4 kunda yetib boradi. Yuborilganda kuzatuv raqamini beramiz.</span>`;
       const f=delivFee(dv);$w('#sDl').textContent=pick?"Olib ketish":delivName(dv);$w('#sDf').textContent=f?fmt(f):'Bepul';$w('#sTot').textContent=fmt(total()+f);$w('#bTot').textContent=fmt(total()+f)};
     $w('#dOpts').onchange=upd;$w('#oR').onchange=upd;upd();
-    $w('#oLoc').onclick=()=>{const st=$w('#locSt');if(!navigator.geolocation){st.textContent="Brauzeringiz lokatsiyani qo'llamaydi — manzilni batafsil yozing.";return}
-      st.textContent='Lokatsiya aniqlanmoqda…';navigator.geolocation.getCurrentPosition(p=>{dv.lat=+p.coords.latitude.toFixed(6);dv.lng=+p.coords.longitude.toFixed(6);
-        st.innerHTML=`<span style="color:var(--ok);font-weight:700">✓ Lokatsiya olindi</span> · <a href="${esc(mapUrl(dv))}" target="_blank" rel="noopener">xaritada ko'rish</a>`;$w('#oLoc').textContent='📍 Lokatsiyani yangilash'},
-        e=>{st.textContent=e.code===1?"Lokatsiyaga ruxsat berilmadi. Telefon sozlamalarida ruxsat bering yoki manzilni batafsil yozing.":"Lokatsiyani aniqlab bo'lmadi — manzilni batafsil yozing."},{enableHighAccuracy:true,timeout:15000,maximumAge:60000})};
+    let map=null,mk=null;const st=$w('#locSt');
+    const setPt=(lat,lng,src)=>{dv.lat=+(+lat).toFixed(6);dv.lng=+(+lng).toFixed(6);
+      if(map){const ll=[dv.lat,dv.lng];if(mk)mk.setLatLng(ll);else mk=L.circleMarker(ll,{radius:11,color:'#fff',weight:3,fillColor:'#c9506f',fillOpacity:1}).addTo(map);if(src==='gps')map.setView(ll,16)}
+      st.innerHTML=`<span style="color:var(--ok)">✓ Joy belgilandi${src==='gps'?' (GPS)':''}</span> · <a href="${esc(mapUrl(dv))}" target="_blank" rel="noopener">tekshirish</a><br><span class="note" style="font-weight:400">Noto'g'ri bo'lsa, xaritada to'g'ri joyni bosing.</span>`};
+    loadLeaflet().then(L=>{const el=$w('#oMap');const c=RC[dv.region]||RC['Toshkent shahri'];map=L.map(el,{zoomControl:true,attributionControl:true}).setView(c,dv.region==='Toshkent shahri'?12:13);
+      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap'}).addTo(map);
+      map.on('click',e=>setPt(e.latlng.lat,e.latlng.lng,'map'));setTimeout(()=>map.invalidateSize(),350);
+      $w('#oR').addEventListener('change',()=>{if(dv.lat==null){const k=RC[dv.region];if(k)map.setView(k,dv.region==='Toshkent shahri'?12:13)}});
+      $w('#dOpts').addEventListener('change',()=>setTimeout(()=>map.invalidateSize(),50))
+    }).catch(()=>{$w('#oMap').style.display='none'});
+    $w('#oLoc').onclick=()=>{if(!navigator.geolocation){st.textContent="Telefoningiz GPS bermayapti — xaritada joyingizni bosing.";return}
+      st.textContent='Joyingiz aniqlanmoqda… (ruxsat so\'ralsa, "Ruxsat berish"ni bosing)';
+      navigator.geolocation.getCurrentPosition(p=>setPt(p.coords.latitude,p.coords.longitude,'gps'),
+        e=>{st.innerHTML=(e.code===1?"<b>Lokatsiyaga ruxsat berilmadi.</b> ":"<b>GPS joyni topa olmadi.</b> ")+"Hechqisi yo'q — <b>xaritada uyingiz joyini bosing</b>, shu yetarli."},{enableHighAccuracy:true,timeout:12000,maximumAge:60000})};
     $w('#ordF').onsubmit=async ev=>{ev.preventDefault();upd();
-      if(dv.type==='delivery'&&dv.region==='Toshkent shahri'&&dv.lat==null&&!$w('#oLoc').dataset.warned){$w('#oLoc').dataset.warned=1;$w('#locSt').innerHTML='<b style="color:var(--hot)">Yandex kuryeri uchun lokatsiya kerak. "Lokatsiyamni yuborish"ni bosing</b> (yoki manzilni batafsil yozib, yana Tasdiqlashni bosing).';$w('#oLoc').scrollIntoView({block:'center'});return}
+      if(dv.type==='delivery'&&dv.region==='Toshkent shahri'&&dv.lat==null&&!$w('#oLoc').dataset.warned){$w('#oLoc').dataset.warned=1;$w('#locSt').innerHTML='<b style="color:var(--hot)">Yandex kuryeri uchun joy kerak: tugmani bosing yoki xaritada uyingizni bosing.</b> (Bo\'lmasa manzilni batafsil yozib, yana Tasdiqlashni bosing.)';$w('#oLoc').scrollIntoView({block:'center'});return}
       const bt=$w('#oBtn');bt.disabled=true;bt.textContent='Yuborilmoqda…';
       const pick=dv.type==='pickup';const addr=pick?"O'zi olib ketadi":$w('#oA').value.trim();
       U={name:$w('#oN').value.trim(),phone:$w('#oP').value.trim(),address:pick?U.address:addr};save(KU,U);
