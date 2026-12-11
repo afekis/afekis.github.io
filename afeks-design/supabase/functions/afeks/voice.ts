@@ -162,7 +162,9 @@ const fname = (b: Blob) => /mpeg|mp3/.test(b.type) ? "ref.mp3" : /mp4|m4a|aac/.t
 // ---------------------------------------------------------------- Tabiiylik: namuna matni va o'zbekcha matn tayyorlash
 /** Namunadagi haqiqiy gapni Whisper bilan yozib oladi: references matni audioga aniq mos kelsa, klon ohangi tabiiy chiqadi. */
 async function ensureRef(v: VoiceRow) {
-  if (v.ext?.ref_v === 2 || !env("GROQ_API_KEY")) return;
+  if (v.ext?.ref_v === 3 || !env("GROQ_API_KEY")) return;
+  // Foydalanuvchi bizning matnni o'qigan bo'lsa — o'sha matn Whisper'dan aniqroq
+  if (String(v.ref_text ?? "").trim().length >= 20) { await saveExt(v, { ref_v: 3 }); return; }
   try {
     const blob = await refBlob(v.audio_url);
     const f = new FormData();
@@ -173,9 +175,12 @@ async function ensureRef(v: VoiceRow) {
     if (v.ref_text) f.append("prompt", String(v.ref_text).slice(0, 400));
     const r = await fetch("https://api.groq.com/openai/v1/audio/transcriptions", { method: "POST", headers: { Authorization: `Bearer ${env("GROQ_API_KEY")}` }, body: f, signal: AbortSignal.timeout(30_000) });
     if (!r.ok) return;
-    const t = String((await r.json()).text ?? "").trim();
+    let t = String((await r.json()).text ?? "").trim()
+      .replace(/İ/g, "I").replace(/ı/g, "i").replace(/[Şş]/g, (c) => c === "Ş" ? "Sh" : "sh").replace(/[Çç]/g, (c) => c === "Ç" ? "Ch" : "ch")
+      .replace(/[Ğğ]/g, (c) => c === "Ğ" ? "G'" : "g'").replace(/[Öö]/g, (c) => c === "Ö" ? "O'" : "o'").replace(/[Üü]/g, "u").replace(/‒/g, "-");
+    if (t.length > 10 && t === t.toUpperCase()) t = t.toLowerCase().replace(/(^|[.!?]\s+)([a-z])/g, (_, a, b) => a + b.toUpperCase());
     if (t.length >= 8) { v.ref_text = t; await db.from("voices").update({ ref_text: t }).eq("id", v.id); }
-    await saveExt(v, { ref_v: 2 });
+    await saveExt(v, { ref_v: 3 });
   } catch { /* namuna matnisiz ham ishlaydi */ }
 }
 
