@@ -946,11 +946,19 @@ async function routeStudyVoice(req: Request, uid: string) {
   const engines = new Set<string>();
   const deadline = Date.now() + 125_000;
   try {
+    const items: { ch: number[]; tagged: string; a: any }[] = [];
     for (const ch of chunks) {
       if (Date.now() > deadline) throw new Error("vaqt tugadi");
       const text = ch.map((i) => texts[i]).join("\n\n");
       const em = await emotionize(text, uid, "friendly teacher explaining a lesson");
       const a = await speakWav(voice, text, { models, clone, tagged: em.tagged, style: `Say clearly and warmly, like a friendly teacher, at a natural steady pace. ${em.style}`.trim() });
+      items.push({ ch, tagged: em.tagged, a });
+    }
+    // Bitta dars — bitta ovoz: Gemini limiti dars o'rtasida tugab, bo'laklar aralashib qolsa, hammasi shu ovozning Fish namunasi bilan qayta yoziladi
+    if (!clone && new Set(items.map((x) => x.a.engine)).size > 1) {
+      await Promise.all(items.filter((x) => x.a.engine !== "fish").map(async (x) => { try { const sh = await shadowSpeak(voice, x.tagged, "wav"); if (sh) x.a = sh; } catch { /* aralash qoladi */ } }));
+    }
+    for (const { ch, a } of items) {
       engines.add(a.engine);
       const w = wavPcm(a.bytes);
       if (w.rate !== RATE) throw new Error(`kutilmagan chastota ${w.rate}`);
