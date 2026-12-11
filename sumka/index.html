@@ -378,7 +378,7 @@ function closeAll(){while(stack.length)back()}
 const card=p=>`<article class="pc" data-view="${esc(p.id)}"><div class="im"><img loading="lazy" src="${esc(img0(p))}" alt="${esc(p.name)}">${anyDisc(p)?`<div class="tag">−${p.discount}%</div>`:''}${p.stock?'':'<div class="out">Tugagan</div>'}</div>
 <div class="bd"><span class="note">${esc(p.cat)}</span><h3>${esc(p.name)}</h3><div class="row"><div>${anyDisc(p)?`<span class="old">${fmt(p.price)}</span><br>`:''}<span class="price">${fmt(final(p))}</span></div>${p.stock?`<button class="add" data-add="${esc(p.id)}" aria-label="Savatga qo'shish">+</button>`:''}</div></div></article>`;
 const gridHtml=list=>list.length?list.map(card).join(''):`<div class="empty" style="grid-column:1/-1">Hech narsa topilmadi.</div>`;
-let rvo;function reveal(root){if(RED||!('IntersectionObserver' in window))return;if(!rvo)rvo=new IntersectionObserver(es=>es.forEach(en=>{if(en.isIntersecting){en.target.classList.add('in');rvo.unobserve(en.target)}}),{threshold:.1});root.querySelectorAll('.pc:not(.in)').forEach((c,i)=>{c.classList.add('rv');c.style.transitionDelay=(i%2)*80+'ms';rvo.observe(c)})}
+let rvo;function reveal(root){return;/* sekin chiqish effekti o'chirildi */if(!rvo)rvo=new IntersectionObserver(es=>es.forEach(en=>{if(en.isIntersecting){en.target.classList.add('in');rvo.unobserve(en.target)}}),{threshold:.1});root.querySelectorAll('.pc:not(.in)').forEach((c,i)=>{c.classList.add('rv');c.style.transitionDelay=(i%2)*80+'ms';rvo.observe(c)})}
 
 /* ===== BOSH SAHIFA ===== */
 function renderHome(){
