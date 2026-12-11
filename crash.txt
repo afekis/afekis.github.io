@@ -1,0 +1,221 @@
+12-11 06:37:09.856 E/BackupHelper(  836): java.io.FileNotFoundException: /data/user_de/0/com.google.android.permissioncontroller/files/delayed_restore_permissions.xml: open failed: ENOENT (No such file or directory)
+12-11 06:37:09.856 E/BackupHelper(  836): Caused by: android.system.ErrnoException: open failed: ENOENT (No such file or directory)
+12-11 06:37:10.010 W/AiAiFed ( 1563): java.lang.IllegalArgumentException: Unsupported response code3
+12-11 06:37:10.023 W/AiAiFed ( 1563): java.lang.IllegalArgumentException: Unsupported response code3
+12-11 06:37:10.035 W/AsyncOperation( 1393): OperationException[Status{statusCode=unknown status code: 29503, resolution=null}]
+12-11 06:37:10.057 W/AsyncOperation( 1393): OperationException[Status{statusCode=unknown status code: 29503, resolution=null}]
+12-11 06:37:10.060 W/AiAiFed ( 1563): java.lang.IllegalArgumentException: Unsupported response code3
+12-11 06:37:10.073 D/AndroidRuntime( 2916): >>>>>> START com.android.internal.os.RuntimeInit uid 2000 <<<<<<
+12-11 06:37:10.077 I/AndroidRuntime( 2916): Using default boot image
+12-11 06:37:10.077 I/AndroidRuntime( 2916): Leaving lock profiling enabled
+12-11 06:37:10.119 E/MendelPackageState( 1611): java.util.concurrent.ExecutionException: java.io.IOException: file:///data/user/0/com.google.android.googlequicksearchbox/files/phenotype/com.google.android.libraries.search.device%23com.google.android.googlequicksearchbox.tmp could not be renamed to file:///data/user/0/com.google.android.googlequicksearchbox/files/phenotype/com.google.android.libraries.search.device%23com.google.android.googlequicksearchbox
+12-11 06:37:10.119 E/MendelPackageState( 1611): Caused by: java.io.IOException: file:///data/user/0/com.google.android.googlequicksearchbox/files/phenotype/com.google.android.libraries.search.device%23com.google.android.googlequicksearchbox.tmp could not be renamed to file:///data/user/0/com.google.android.googlequicksearchbox/files/phenotype/com.google.android.libraries.search.device%23com.google.android.googlequicksearchbox
+12-11 06:37:10.126 E/MendelPackageState( 1611): java.util.concurrent.ExecutionException: java.io.IOException: file:///data/user/0/com.google.android.googlequicksearchbox/files/phenotype/com.google.android.libraries.search.googleapp.device%23com.google.android.googlequicksearchbox.tmp could not be renamed to file:///data/user/0/com.google.android.googlequicksearchbox/files/phenotype/com.google.android.libraries.search.googleapp.device%23com.google.android.googlequicksearchbox
+12-11 06:37:10.126 E/MendelPackageState( 1611): Caused by: java.io.IOException: file:///data/user/0/com.google.android.googlequicksearchbox/files/phenotype/com.google.android.libraries.search.googleapp.device%23com.google.android.googlequicksearchbox.tmp could not be renamed to file:///data/user/0/com.google.android.googlequicksearchbox/files/phenotype/com.google.android.libraries.search.googleapp.device%23com.google.android.googlequicksearchbox
+12-11 06:37:10.126 W/AiAiFed ( 1563): java.lang.IllegalArgumentException: Unsupported response code3
+12-11 06:37:10.155 W/AiAiFed ( 1563): java.lang.IllegalArgumentException: Unsupported response code3
+12-11 06:37:10.188 W/AiAiFed ( 1563): java.lang.IllegalArgumentException: Unsupported response code3
+12-11 06:37:10.188 W/AiAiFed ( 1563): java.lang.IllegalArgumentException: Unsupported response code3
+12-11 06:37:10.194 W/AiAiFed ( 1563): java.lang.IllegalArgumentException: Unsupported response code3
+12-11 06:37:10.312 D/AndroidRuntime( 2916): Calling main entry com.android.commands.monkey.Monkey
+12-11 06:37:10.318 W/Monkey  ( 2916): args: [-p, uz.afeks.design, -c, android.intent.category.LAUNCHER, 1]
+12-11 06:37:10.318 W/Monkey  ( 2916):  arg: "uz.afeks.design"
+12-11 06:37:10.318 W/Monkey  ( 2916): data="uz.afeks.design"
+12-11 06:37:10.338 W/WellbeingSettingsProvid( 1473): java.util.concurrent.TimeoutException: Waited 5000 milliseconds (plus 3 milliseconds, 67975 nanoseconds delay) for lki@b273d06[status=PENDING, info=[inputFuture=[lkh@cf0ffc7[status=PENDING, setFuture=[ljp@b75b9f4[status=PENDING, info=[inputFuture=[lki@680b51d[status=PENDING, info=[inputFuture=[lki@d6a2392[status=PENDING, info=[inputFuture=[lld@1f3d163[status=PENDING, info=[futures=[lki@42e8160[status=PENDING, info=[inputFuture=[lki@3788619[status=PENDING, info=[inputFuture=[lmb@382e6de[status=PENDING, info=[delegate=[lng@ec820bf[status=PENDING, setFuture=[lki@7ea538c[status=PENDING, info=[inputFuture=[lkh@e826ad5[status=PENDING, info=[inputFuture=[lmb@fd292ea[status=PENDING, info=[delegate=[lng@6809db[status=PENDING, setFuture=[lkh@9af1c78[status=PENDING, info=[function=[propagating=[cac@70bdf51]]]]]]]]]], function=[propagating=[bwd@7bef3b6]]]]], function=[propagating=[bwc@f5368b7]]]]]]]]]], function=[propagating=[bvr@4f58824]]]]], function=[propagating=[cur@bde1f8d]]]]]]]], function=[propagating=[dce@f3e9542]]]]], function=[propagating=[bvq@22bd953]]]]], exceptionType=[class java.lang.Throwable], fallback=[propagating=[bwc@2150290]]]]]]], function=[propagating=[bvq@51a2789]]]]
+12-11 06:37:10.379 V/WindowManagerShell(  833): Transition requested: android.os.BinderProxy@5c405cd TransitionRequestInfo { type = OPEN, triggerTask = TaskInfo{userId=0 taskId=8 displayId=0 isRunning=true baseIntent=Intent { act=android.intent.action.MAIN cat=[android.intent.category.LAUNCHER] flg=0x10200000 cmp=uz.afeks.design/.MainActivity } baseActivity=ComponentInfo{uz.afeks.design/uz.afeks.design.MainActivity} topActivity=ComponentInfo{uz.afeks.design/uz.afeks.design.MainActivity} origActivity=null realActivity=ComponentInfo{uz.afeks.design/uz.afeks.design.MainActivity} numActivities=1 lastActiveTime=43261 supportsMultiWindow=true resizeMode=1 isResizeable=true minWidth=-1 minHeight=-1 defaultMinSize=220 token=WCT{android.window.IWindowContainerToken$Stub$Proxy@7c91e82} topActivityType=1 pictureInPictureParams=null shouldDockBigOverlays=false launchIntoPipHostTaskId=-1 lastParentTaskIdBeforePip=-1 displayCutoutSafeInsets=null topActivityInfo=ActivityInfo{279c993 uz.afeks.design.MainActivity} launchCookies=[] positionInParent=Point(0, 0) parentTaskId=-1 isFocused=false isVisible=false isVisibleRequested=false isSleeping=false topActivityInSizeCompat=false topActivityEligibleForLetterboxEducation= false topActivityLetterboxed= false isFromDoubleTap= false topActivityLetterboxVerticalPosition= -1 topActivityLetterboxHorizontalPosition= -1 topActivityLetterboxWidth=-1 topActivityLetterboxHeight=-1 locusId=null displayAreaFeatureId=1 cameraCompatControlState=hidden}, remoteTransition = null, displayChange = null }
+12-11 06:37:10.388 I/ActivityTaskManager(  518): START u0 {act=android.intent.action.MAIN cat=[android.intent.category.LAUNCHER] flg=0x10200000 cmp=uz.afeks.design/.MainActivity} with LAUNCH_SINGLE_TASK from uid 2000 (BAL_ALLOW_PERMISSION) result code=0
+12-11 06:37:10.410 I/ActivityManager(  518): Start proc 2984:uz.afeks.design/u0a192 for next-top-activity {uz.afeks.design/uz.afeks.design.MainActivity}
+12-11 06:37:10.412 D/CoreBackPreview(  518): Window{f340310 u0 Splash Screen uz.afeks.design}: Setting back callback OnBackInvokedCallbackInfo{mCallback=android.window.IOnBackInvokedCallback$Stub$Proxy@eccc541, mPriority=0, mIsAnimationCallback=false}
+12-11 06:37:10.438 I/AndroidRuntime( 2916): VM exiting with result code 0.
+12-11 06:37:10.509 V/WindowManager(  518): Sent Transition #6 createdAt=12-11 06:37:10.355 via request=TransitionRequestInfo { type = OPEN, triggerTask = TaskInfo{userId=0 taskId=8 displayId=0 isRunning=true baseIntent=Intent { act=android.intent.action.MAIN cat=[android.intent.category.LAUNCHER] flg=0x10200000 cmp=uz.afeks.design/.MainActivity } baseActivity=ComponentInfo{uz.afeks.design/uz.afeks.design.MainActivity} topActivity=ComponentInfo{uz.afeks.design/uz.afeks.design.MainActivity} origActivity=null realActivity=ComponentInfo{uz.afeks.design/uz.afeks.design.MainActivity} numActivities=1 lastActiveTime=43261 supportsMultiWindow=true resizeMode=1 isResizeable=true minWidth=-1 minHeight=-1 defaultMinSize=220 token=WCT{RemoteToken{aea1b01 Task{6ba3dc #8 type=standard A=10192:uz.afeks.design}}} topActivityType=1 pictureInPictureParams=null shouldDockBigOverlays=false launchIntoPipHostTaskId=-1 lastParentTaskIdBeforePip=-1 displayCutoutSafeInsets=null topActivityInfo=ActivityInfo{dadfda6 uz.afeks.design.MainActivity} launchCookies=[] positionInParent=Point(0, 0) parentTaskId=-1 isFocused=false isVisible=false isVisibleRequested=false isSleeping=false topActivityInSizeCompat=false topActivityEligibleForLetterboxEducation= false topActivityLetterboxed= false isFromDoubleTap= false topActivityLetterboxVerticalPosition= -1 topActivityLetterboxHorizontalPosition= -1 topActivityLetterboxWidth=-1 topActivityLetterboxHeight=-1 locusId=null displayAreaFeatureId=1 cameraCompatControlState=hidden}, remoteTransition = null, displayChange = null }
+12-11 06:37:10.509 V/WindowManager(  518):     info={id=6 t=OPEN f=0x0 trk=0 r=[0@Point(0, 0)] c=[{WCT{RemoteToken{aea1b01 Task{6ba3dc #8 type=standard A=10192:uz.afeks.design}}} m=OPEN f=NONE leash=Surface(name=Task=8)/@0xec6120b sb=Rect(0, 0 - 320, 640) eb=Rect(0, 0 - 320, 640) d=0},{WCT{RemoteToken{ac1c3e7 Task{987069f #1 type=home}}} m=TO_BACK f=SHOW_WALLPAPER leash=Surface(name=Task=1)/@0xd63aa91 sb=Rect(0, 0 - 320, 640) eb=Rect(0, 0 - 320, 640) d=0}]}
+12-11 06:37:10.631 I/SdkSandboxManager(  518): No SDKs used. Skipping SDK data reconcilation for CallingInfo{mUid=10192, mPackageName='uz.afeks.design, mAppProcessToken='null'}
+12-11 06:37:10.693 W/Telephony( 1044): registerMmTelCapabilityCallback: registration failed, no ImsService available. Exception: code: 1
+12-11 06:37:10.776 I/SafetyLabelChangedBroadcastReceiver(  836): received broadcast packageName: uz.afeks.design, current user: UserHandle{0}, packageChangeEvent: NEW_INSTALL, intent user: UserHandle{0}
+12-11 06:37:10.796 I/uz.afeks.design( 2984): Using CollectorTypeCC GC.
+12-11 06:37:10.797 W/uz.afeks.design( 2984): Unexpected CPU variant for x86: x86_64.
+12-11 06:37:10.797 W/uz.afeks.design( 2984): Known variants: atom, sandybridge, silvermont, goldmont, goldmont-plus, tremont, kabylake, default
+12-11 06:37:10.803 E/uz.afeks.design( 2984): Not starting debugger since process cannot load the jdwp agent.
+12-11 06:37:10.823 W/ChimeraSrvcProxy( 1393): Failed to read the buffer size file. Using default NullBinder reply size. java.io.FileNotFoundException: /data/user_de/0/com.google.android.gms/files/binder_buffer_size.txt: open failed: ENOENT (No such file or directory)
+12-11 06:37:10.826 I/ChimeraSrvcProxy( 1393): NullBinder for android.net.action.RECOMMEND_NETWORKS triggering remote TransactionTooLargeException due to Service without Chimera impl
+12-11 06:37:10.955 D/nativeloader( 2984): Configuring clns-6 for other apk /data/app/~~R7QCWl_93iEjvQqSEtPkdA==/uz.afeks.design-IFcn_9vuwixBRWUt5W1AHg==/base.apk. target_sdk_version=36, uses_libraries=, library_path=/data/app/~~R7QCWl_93iEjvQqSEtPkdA==/uz.afeks.design-IFcn_9vuwixBRWUt5W1AHg==/lib/x86_64:/data/app/~~R7QCWl_93iEjvQqSEtPkdA==/uz.afeks.design-IFcn_9vuwixBRWUt5W1AHg==/base.apk!/lib/x86_64, permitted_path=/data:/mnt/expand:/data/user/0/uz.afeks.design
+12-11 06:37:10.961 V/GraphicsEnvironment( 2984): ANGLE GameManagerService for uz.afeks.design: false
+12-11 06:37:10.962 V/GraphicsEnvironment( 2984): uz.afeks.design is not listed in per-application setting
+12-11 06:37:10.991 I/netd    (  335): networkAddInterface(101, eth0) -> ServiceSpecificException(64, "Machine is not on the network") <0.02ms>
+12-11 06:37:10.991 W/ConnectivityService(  518): Exception adding interface: android.os.ServiceSpecificException: Machine is not on the network (code 64)
+12-11 06:37:10.991 I/netd    (  335): networkAddRouteParcel(101, RouteInfoParcel{destination: 10.0.2.0/24, ifName: eth0, nextHop: , mtu: 0}) -> ServiceSpecificException(64, "Machine is not on the network") <0.01ms>
+12-11 06:37:10.992 E/ConnectivityService(  518): Exception in networkAddRouteParcel for non-gateway: android.os.ServiceSpecificException: Machine is not on the network (code 64)
+12-11 06:37:10.992 I/netd    (  335): networkAddRouteParcel(101, RouteInfoParcel{destination: 0.0.0.0/0, ifName: eth0, nextHop: 10.0.2.2, mtu: 1500}) -> ServiceSpecificException(64, "Machine is not on the network") <0.01ms>
+12-11 06:37:10.992 E/ConnectivityService(  518): Exception in networkAddRouteParcel for gateway: android.os.ServiceSpecificException: Machine is not on the network (code 64)
+12-11 06:37:11.098 W/SoLoader( 2984): Recording new base apk path: /data/app/~~R7QCWl_93iEjvQqSEtPkdA==/uz.afeks.design-IFcn_9vuwixBRWUt5W1AHg==/base.apk
+12-11 06:37:11.099 I/SoLoader( 2984): Preparing SO source: DirectApkSoSource[root = [/data/app/~~R7QCWl_93iEjvQqSEtPkdA==/uz.afeks.design-IFcn_9vuwixBRWUt5W1AHg==/base.apk!/lib/x86_64]]
+12-11 06:37:11.103 I/SoLoader( 2984): Preparing SO source: ApplicationSoSource[DirectorySoSource[root = /data/app/~~R7QCWl_93iEjvQqSEtPkdA==/uz.afeks.design-IFcn_9vuwixBRWUt5W1AHg==/lib/x86_64 flags = 0]]
+12-11 06:37:11.131 I/ChimeraSrvcProxy( 1393): NullBinder for android.net.action.RECOMMEND_NETWORKS triggering remote TransactionTooLargeException due to Service without Chimera impl
+12-11 06:37:11.285 D/CarrierSvcBindHelper( 1044): onPackageAdded: uz.afeks.design
+12-11 06:37:11.398 I/ChimeraSrvcProxy( 1393): NullBinder for android.net.action.RECOMMEND_NETWORKS triggering remote TransactionTooLargeException due to Service without Chimera impl
+12-11 06:37:11.400 D/ImsResolver( 1044): maybeAddedImsService, packageName: uz.afeks.design
+12-11 06:37:11.529 W/A       ( 1686): Exception while fetching versionCode for package[com.google.android.apps.tv.dreamx].
+12-11 06:37:11.529 W/A       ( 1686): android.content.pm.PackageManager$NameNotFoundException: com.google.android.apps.tv.dreamx
+12-11 06:37:11.539 W/A       ( 1686): Exception while fetching versionCode for package[com.google.android.apps.tv.launcherx].
+12-11 06:37:11.539 W/A       ( 1686): android.content.pm.PackageManager$NameNotFoundException: com.google.android.apps.tv.launcherx
+12-11 06:37:11.539 D/CoreBackPreview(  518): Window{5be88a3 u0 uz.afeks.design/uz.afeks.design.MainActivity}: Setting back callback OnBackInvokedCallbackInfo{mCallback=android.window.IOnBackInvokedCallback$Stub$Proxy@cb741d7, mPriority=0, mIsAnimationCallback=false}
+12-11 06:37:11.640 W/ProviderInstaller( 1707): Failed to report request stats: java.lang.NoSuchMethodException: com.google.android.gms.common.security.ProviderInstallerImpl.reportRequestStats2 [class android.content.Context, long, long]
+12-11 06:37:11.801 D/ConnectivityService(  518): requestNetwork for uid/pid:10192/2984 activeRequest: null callbackRequest: 82 [NetworkRequest [ REQUEST id=83, [ Capabilities: INTERNET&NOT_RESTRICTED&TRUSTED&NOT_VCN_MANAGED Uid: 10192 RequestorUid: 10192 RequestorPkg: uz.afeks.design UnderlyingNetworks: Null] ]] callback flags: 0 order: 2147483647
+12-11 06:37:11.808 D/WifiNetworkFactory(  518): got request NetworkRequest [ REQUEST id=83, [ Capabilities: INTERNET&NOT_RESTRICTED&TRUSTED&NOT_VCN_MANAGED Uid: 10192 RequestorUid: 10192 RequestorPkg: uz.afeks.design UnderlyingNetworks: Null] ]
+12-11 06:37:11.808 D/UntrustedWifiNetworkFactory(  518): got request NetworkRequest [ REQUEST id=83, [ Capabilities: INTERNET&NOT_RESTRICTED&TRUSTED&NOT_VCN_MANAGED Uid: 10192 RequestorUid: 10192 RequestorPkg: uz.afeks.design UnderlyingNetworks: Null] ]
+12-11 06:37:11.808 D/OemPaidWifiNetworkFactory(  518): got request NetworkRequest [ REQUEST id=83, [ Capabilities: INTERNET&NOT_RESTRICTED&TRUSTED&NOT_VCN_MANAGED Uid: 10192 RequestorUid: 10192 RequestorPkg: uz.afeks.design UnderlyingNetworks: Null] ]
+12-11 06:37:11.808 D/MultiInternetWifiNetworkFactory(  518): got request NetworkRequest [ REQUEST id=83, [ Capabilities: INTERNET&NOT_RESTRICTED&TRUSTED&NOT_VCN_MANAGED Uid: 10192 RequestorUid: 10192 RequestorPkg: uz.afeks.design UnderlyingNetworks: Null] ]
+12-11 06:37:11.850 I/ReactNativeJS( 2984): Running "main"
+12-11 06:37:11.864 D/CarrierSvcBindHelper( 1044): onPackageModified: uz.afeks.design
+12-11 06:37:11.927 E/uz.afeks.design( 2984): Failed to open APK '/data/resource-cache/com.android.systemui-neutral-1tG8.frro': Invalid file
+12-11 06:37:11.927 E/uz.afeks.design( 2984): Failed to open APK '/data/resource-cache/com.android.systemui-accent-TFqs.frro': Invalid file
+12-11 06:37:11.927 E/uz.afeks.design( 2984): Failed to open APK '/data/resource-cache/com.android.systemui-dynamic-OKUa.frro': Invalid file
+12-11 06:37:11.932 W/uz.afeks.design( 2984): Entry not found
+12-11 06:37:12.022 I/cr_VariationsUtils( 2984): Failed reading seed file "/data/user/0/uz.afeks.design/app_webview/variations_seed_new"
+12-11 06:37:12.022 I/cr_VariationsUtils( 2984): Failed reading seed file "/data/user/0/uz.afeks.design/app_webview/variations_seed"
+12-11 06:37:12.093 D/ImsResolver( 1044): maybeAddedImsService, packageName: uz.afeks.design
+12-11 06:37:12.110 W/AsyncOperation( 1393): OperationException[Status{statusCode=unknown status code: 29503, resolution=null}]
+12-11 06:37:12.559 I/ActivityManager(  518): Start proc 3240:com.google.android.webview:sandboxed_process0:org.chromium.content.app.SandboxedProcessService0:0/u0ai9000 for  {uz.afeks.design/org.chromium.content.app.SandboxedProcessService0:0}
+12-11 06:37:12.809 E/PhenotypeFlagCommitter( 2743): java.util.concurrent.TimeoutException: Timed out waiting for Task
+12-11 06:37:13.621 D/ConnectivityService(  518): requestNetwork for uid/pid:10192/2984 activeRequest: null callbackRequest: 84 [NetworkRequest [ REQUEST id=85, [ Capabilities: INTERNET&NOT_RESTRICTED&TRUSTED&NOT_VCN_MANAGED Uid: 10192 RequestorUid: 10192 RequestorPkg: uz.afeks.design UnderlyingNetworks: Null] ]] callback flags: 0 order: 2147483647
+12-11 06:37:13.622 D/WifiNetworkFactory(  518): got request NetworkRequest [ REQUEST id=85, [ Capabilities: INTERNET&NOT_RESTRICTED&TRUSTED&NOT_VCN_MANAGED Uid: 10192 RequestorUid: 10192 RequestorPkg: uz.afeks.design UnderlyingNetworks: Null] ]
+12-11 06:37:13.622 D/UntrustedWifiNetworkFactory(  518): got request NetworkRequest [ REQUEST id=85, [ Capabilities: INTERNET&NOT_RESTRICTED&TRUSTED&NOT_VCN_MANAGED Uid: 10192 RequestorUid: 10192 RequestorPkg: uz.afeks.design UnderlyingNetworks: Null] ]
+12-11 06:37:13.622 D/OemPaidWifiNetworkFactory(  518): got request NetworkRequest [ REQUEST id=85, [ Capabilities: INTERNET&NOT_RESTRICTED&TRUSTED&NOT_VCN_MANAGED Uid: 10192 RequestorUid: 10192 RequestorPkg: uz.afeks.design UnderlyingNetworks: Null] ]
+12-11 06:37:13.622 D/MultiInternetWifiNetworkFactory(  518): got request NetworkRequest [ REQUEST id=85, [ Capabilities: INTERNET&NOT_RESTRICTED&TRUSTED&NOT_VCN_MANAGED Uid: 10192 RequestorUid: 10192 RequestorPkg: uz.afeks.design UnderlyingNetworks: Null] ]
+12-11 06:37:14.234 E/GmsCoreLogger( 1393): java.util.concurrent.ExecutionException: java.util.concurrent.TimeoutException
+12-11 06:37:14.234 E/GmsCoreLogger( 1393): Caused by: java.util.concurrent.TimeoutException
+12-11 06:37:14.807 E/PhenotypeFlagCommitter( 2335): java.util.concurrent.TimeoutException: Timed out waiting for Task
+12-11 06:37:14.854 W/cr_AWNetworkFetcherTask( 3367): IOException during downloadToFile.
+12-11 06:37:14.854 W/cr_AWNetworkFetcherTask( 3367): java.io.IOException: Cleartext HTTP traffic to edgedl.me.gvt1.com not permitted
+12-11 06:37:15.131 W/Telephony( 1044): registerMmTelCapabilityCallback: registration failed, no ImsService available. Exception: code: 1
+12-11 06:37:15.132 W/Telephony( 1044): registerImsRegistrationCallback: registration failed, no ImsService available. Exception: code: 1
+12-11 06:37:15.157 W/Telephony( 1044): registerMmTelCapabilityCallback: registration failed, no ImsService available. Exception: code: 1
+12-11 06:37:15.342 W/Conscrypt( 1476): Could not set socket write timeout: java.net.SocketException: Socket closed
+12-11 06:37:15.377 W/AiAiFed ( 1563): java.lang.IllegalArgumentException: Unsupported response code3
+12-11 06:37:15.474 W/Telephony( 1044): registerMmTelCapabilityCallback: registration failed, no ImsService available. Exception: code: 1
+12-11 06:37:15.504 E/SystemServiceRegistry(  997): android.os.ServiceManager$ServiceNotFoundException: No service published for: ethernet
+12-11 06:37:15.735 W/Telephony( 1044): registerMmTelCapabilityCallback: registration failed, no ImsService available. Exception: code: 1
+12-11 06:37:15.735 W/Telephony( 1044): registerImsRegistrationCallback: registration failed, no ImsService available. Exception: code: 1
+12-11 06:37:15.840 W/Telephony( 1044): registerMmTelCapabilityCallback: registration failed, no ImsService available. Exception: code: 1
+12-11 06:37:15.938 E/SystemServiceRegistry(  997): android.os.ServiceManager$ServiceNotFoundException: No service published for: ethernet
+12-11 06:37:15.965 I/ActivityTaskManager(  518): Displayed uz.afeks.design/.MainActivity for user 0: +5s587ms
+12-11 06:37:16.087 W/Telephony( 1044): registerMmTelCapabilityCallback: registration failed, no ImsService available. Exception: code: 1
+12-11 06:37:16.185 W/WellbeingSettingsProvid( 1473): java.util.concurrent.TimeoutException: Waited 5000 milliseconds (plus 11 milliseconds, 455062 nanoseconds delay) for lki@7c50cbe[status=PENDING, info=[inputFuture=[lkh@1bc811f[status=PENDING, setFuture=[ljp@9949c6c[status=PENDING, info=[inputFuture=[lki@377b235[status=PENDING, info=[inputFuture=[lki@c4136ca[status=PENDING, info=[inputFuture=[lld@b2103b[status=PENDING, info=[futures=[lki@5651358[status=PENDING, info=[inputFuture=[lki@5fe3cb1[status=PENDING, info=[inputFuture=[lmb@5a3f596[status=PENDING, info=[delegate=[lng@3a77517[status=PENDING, setFuture=[lki@ac40d04[status=PENDING, info=[inputFuture=[lkh@688f2ed[status=PENDING, info=[inputFuture=[lmb@2a1d522[status=PENDING, info=[delegate=[lng@8244bb3[status=PENDING, setFuture=[lkh@5f6f570[status=PENDING, setFuture=[lki@d8ed0e9[status=PENDING, info=[inputFuture=[lki@6ac216e[status=PENDING, info=[inputFuture=[lkh@28df00f[status=PENDING, info=[inputFuture=[lkh@2df89c[status=PENDING, info=[inputFuture=[lkh@9fa92a5[status=SUCCESS, result=[kni@8fce67a]]], function=[ksa@e437e2b]]]], function=[propagating=[cft@3700288]]]]], function=[propagating=[cfu@4a6b421]]]]], function=[propagating=[cfu@862f046]]]]]]]]]]]], function=[propagating=[bwd@379d207]]]]], function=[propagating=[bwc@f5368b7]]]]]]]]]], function=[propagating=[bvr@146bf34]]]]], function=[propagating=[cur@f99715d]]]]]]]], function=[propagating=[dce@f3e9542]]]]], function=[propagating=[bvq@fcdcad2]]]]], exceptionType=[class java.lang.Throwable], fallback=[propagating=[bwc@2150290]]]]]]], function=[propagating=[bvq@ed787a3]]]]
+12-11 06:37:16.430 W/AiAiFed ( 1563): java.lang.IllegalArgumentException: Unsupported response code3
+12-11 06:37:16.447 W/AiAiFed ( 1563): java.lang.IllegalArgumentException: Unsupported response code3
+12-11 06:37:16.521 W/AsyncOperation( 1393): OperationException[Status{statusCode=unknown status code: 29503, resolution=null}]
+12-11 06:37:16.630 I/ImeTracker(  518): uz.afeks.design:19d71e6f: onRequestHide at ORIGIN_SERVER_HIDE_INPUT reason HIDE_UNSPECIFIED_WINDOW
+12-11 06:37:16.630 I/ImeTracker(  518): uz.afeks.design:19d71e6f: onCancelled at PHASE_SERVER_SHOULD_HIDE
+12-11 06:37:16.669 I/GoogleInputMethodService( 1454): GoogleInputMethodService.onStartInput():1877 onStartInput(EditorInfo{inputType=0x0(NULL) imeOptions=0x0 privateImeOptions=null actionName=UNSPECIFIED actionLabel=null actionId=0 initialSelStart=-1 initialSelEnd=-1 initialCapsMode=0x0 hintText=null label=null packageName=uz.afeks.design fieldId=0 fieldName=null extras=null}, false)
+12-11 06:37:16.691 W/InputManager-JNI(  518): Input channel object 'f340310 Splash Screen uz.afeks.design (client)' was disposed without first being removed with the input manager!
+12-11 06:37:16.770 W/AsyncOperation( 1393): OperationException[Status{statusCode=unknown status code: 29503, resolution=null}]
+12-11 06:37:16.770 W/AsyncOperation( 1393): OperationException[Status{statusCode=unknown status code: 29503, resolution=null}]
+12-11 06:37:16.817 D/ProfileInstaller( 2984): Installing profile for uz.afeks.design
+12-11 06:37:16.912 W/SP.AiAi ( 1563): Error downloading: manifests:webref-2-en-us-19071200
+12-11 06:37:17.048 W/Conscrypt( 1476): Could not set socket write timeout: java.net.SocketException: Socket closed
+12-11 06:37:17.138 I/VoiceDataManager( 3586): Caused by: java.util.concurrent.CancellationException: Task was cancelled.
+12-11 06:37:17.265 I/AiAiEcho( 1563): AppFetcherImplV2 updateApps package:[uz.afeks.design], userId:[0], reason:[package is added.].
+12-11 06:37:17.301 W/Conscrypt( 1393): Could not set socket write timeout: java.net.SocketException: Socket closed
+12-11 06:37:17.321 I/VoiceDataManager( 3586): Caused by: java.util.concurrent.CancellationException: Task was cancelled.
+12-11 06:37:18.126 W/Conscrypt( 1393): Could not set socket write timeout: java.net.SocketException: Socket closed
+12-11 06:37:18.146 I/AiAiEcho( 1563): AppFetcherImpl onPackageChanged uz.afeks.design.
+12-11 06:37:18.148 I/AiAiEcho( 1563): AppIndexer Package:[uz.afeks.design] UserProfile:[0] Enabled:[true].
+12-11 06:37:18.148 I/AiAiEcho( 1563): AppFetcherImplV2 updateApps package:[uz.afeks.design], userId:[0], reason:[package is updated.].
+12-11 06:37:18.346 W/Conscrypt( 1476): Could not set socket write timeout: java.net.SocketException: Socket closed
+12-11 06:37:18.661 E/TaskWorkerFactory( 1945): java.lang.NoSuchMethodException: com.android.devicelockcontroller.provision.worker.DeviceCheckInWorker.<init> [class android.content.Context, class androidx.work.WorkerParameters, interface com.google.common.util.concurrent.ListeningExecutorService]
+12-11 06:37:19.126 W/Conscrypt( 1476): Could not set socket write timeout: java.net.SocketException: Socket closed
+12-11 06:37:19.160 W/AsyncOperation( 1393): OperationException[Status{statusCode=unknown status code: 29503, resolution=null}]
+12-11 06:37:20.263 D/StrictMode( 1707): 	at android.os.Parcel.readExceptionCode(Parcel.java:3002)
+12-11 06:37:20.263 D/StrictMode( 1707): 	at android.database.DatabaseUtils.readExceptionFromParcel(DatabaseUtils.java:139)
+12-11 06:37:20.263 D/StrictMode( 1707): 	at android.os.Parcel.readExceptionCode(Parcel.java:3002)
+12-11 06:37:20.263 D/StrictMode( 1707): 	at android.database.DatabaseUtils.readExceptionFromParcel(DatabaseUtils.java:139)
+12-11 06:37:20.263 D/StrictMode( 1707): 	at android.os.Parcel.readExceptionCode(Parcel.java:3002)
+12-11 06:37:20.263 D/StrictMode( 1707): 	at android.database.DatabaseUtils.readExceptionFromParcel(DatabaseUtils.java:139)
+12-11 06:37:20.469 E/constellation( 1476): java.io.IOException: AUTHENTICATION_FAILED
+12-11 06:37:20.751 E/dlpn    ( 1393): RuntimeException while executing runnable dlqc{qze@5ecba2a} with executor MoreExecutors.directExecutor()
+12-11 06:37:20.751 E/dlpn    ( 1393): java.lang.NullPointerException: Attempt to get length of null array
+12-11 06:37:21.084 E/HardwareInfoFeatureProviderImpl( 1045): java.lang.NumberFormatException: For input string: "E"
+12-11 06:37:21.100 W/BaseSearchIndex( 1045): Error initial controller
+12-11 06:37:21.370 W/FileUtils(  518): android.system.ErrnoException: chmod failed: ENOENT (No such file or directory)
+12-11 06:37:21.432 W/BaseSearchIndex( 1045): Error initial controller
+12-11 06:37:21.488 W/Conscrypt( 1393): Could not set socket write timeout: java.net.SocketException: Socket closed
+12-11 06:37:21.488 W/Conscrypt( 1476): Could not set socket write timeout: java.net.SocketException: Socket closed
+12-11 06:37:21.567 W/Conscrypt( 1476): Could not set socket write timeout: java.net.SocketException: Socket closed
+12-11 06:37:21.654 W/Conscrypt( 1393): Could not set socket write timeout: java.net.SocketException: Socket closed
+12-11 06:37:21.747 E/SystemServiceRegistry( 1045): android.os.ServiceManager$ServiceNotFoundException: No service published for: ethernet
+12-11 06:37:22.487 W/AsyncOperation( 1393): OperationException[Status{statusCode=unknown status code: 29503, resolution=null}]
+12-11 06:37:22.551 I/NearbyDiscovery( 1393): java.util.concurrent.TimeoutException: Timed out waiting for Task
+12-11 06:37:22.666 W/Conscrypt( 1393): Could not set socket write timeout: java.net.SocketException: Socket closed
+12-11 06:37:22.800 E/PhoneInterfaceManager( 1044): isVoNrEnabled: CommandException: com.android.internal.telephony.CommandException: REQUEST_NOT_SUPPORTED
+12-11 06:37:22.812 E/PhoneInterfaceManager( 1044): isVoNrEnabled: CommandException: com.android.internal.telephony.CommandException: REQUEST_NOT_SUPPORTED
+12-11 06:37:22.918 W/ConfigFileUtils( 1476): Failed to read asset ChimeraModuleSetList.pb: java.io.FileNotFoundException: ChimeraModuleSetList.pb
+12-11 06:37:22.935 W/Conscrypt( 1393): Could not set socket write timeout: java.net.SocketException: Socket closed
+12-11 06:37:23.487 W/Looper  ( 1393): java.lang.RuntimeException: Handler (acdu) {be2038b} sendMessageAtTime() called with no mQueue
+12-11 06:37:23.487 E/PhenotypeFlagCommitter( 3864): java.util.concurrent.TimeoutException: Timed out waiting for Task
+12-11 06:37:23.489 W/Looper  ( 1393): java.lang.RuntimeException: Handler (acdu) {be2038b} sendMessageAtTime() called with no mQueue
+12-11 06:37:24.167 E/PackageManager(  518): java.util.concurrent.TimeoutException: [Optimistic Bind] Didn't bind to resolver in time!
+12-11 06:37:24.336 I/NearbyDiscovery( 1393): java.util.concurrent.TimeoutException: Timed out waiting for Task
+12-11 06:37:24.439 E/IndexablesProvider( 4349): java.lang.IllegalStateException: We should initialize FormFactorUtils before getting instance.
+12-11 06:37:24.597 E/VS.BluetoothShim( 1611): Error locating SCO method
+12-11 06:37:24.597 E/VS.BluetoothShim( 1611): java.lang.NoSuchMethodException: android.bluetooth.BluetoothHeadset.startScoUsingVirtualVoiceCall [class android.bluetooth.BluetoothDevice]
+12-11 06:37:24.863 W/Looper  ( 1393): java.lang.RuntimeException: Handler (acdu) {be2038b} sendMessageAtTime() called with no mQueue
+12-11 06:37:25.046 W/CorpusConfigHelper( 1686): android.util.MalformedJsonException: Use JsonReader.setLenient(true) to accept malformed JSON at line 123 column 2
+12-11 06:37:25.046 W/CorpusConfigHelper( 1686): 	at android.util.JsonReader.syntaxError(JsonReader.java:1162)
+12-11 06:37:25.820 E/PhenotypeFlagCommitter( 1476): java.util.concurrent.TimeoutException: Timed out waiting for Task
+12-11 06:37:26.327 E/enyj    ( 1476): java.lang.RuntimeException: ManagedChannel allocation site
+12-11 06:37:26.327 E/enyj    ( 1476): java.lang.RuntimeException: ManagedChannel allocation site
+12-11 06:37:26.370 I/NearbyDiscovery( 1393): java.util.concurrent.TimeoutException: Timed out waiting for Task
+12-11 06:37:26.383 W/BugleRcs( 4314): android.content.pm.PackageManager$NameNotFoundException: com.google.android.ims
+12-11 06:37:26.509 W/Conscrypt( 1476): Could not set socket write timeout: java.net.SocketException: Socket closed
+12-11 06:37:26.802 E/cr_CronetUrlRequestContext( 1686): Exception in upload method
+12-11 06:37:26.802 E/cr_CronetUrlRequestContext( 1686): com.google.android.apps.gsa.shared.r.d: Error code: 262182
+12-11 06:37:26.803 E/A       ( 1686): onError
+12-11 06:37:26.980 I/BlockstoreStorage( 1476): Clearing Blockstore Data for package uz.afeks.design [CONTEXT service_id=258 ]
+12-11 06:37:26.981 W/Conscrypt( 1476): Could not set socket write timeout: java.net.SocketException: Socket closed
+12-11 06:37:26.983 E/cr_CronetUrlRequestContext( 1686): Exception in upload method
+12-11 06:37:26.983 E/cr_CronetUrlRequestContext( 1686): com.google.android.apps.gsa.shared.r.d: Error code: 262182
+12-11 06:37:27.912 W/PeoplePU( 1476): android.content.pm.PackageManager$NameNotFoundException: ComponentInfo{com.google.android.gms/com.google.android.gms.people.sync.focus.ContactsSyncAdapterService}
+12-11 06:37:27.916 W/PeoplePU( 1476): java.lang.IllegalArgumentException: Unknown component: ComponentInfo{com.google.android.syncadapters.contacts/com.google.android.syncadapters.contacts.ContactsSyncAdapterService}
+12-11 06:37:27.916 W/PeoplePU( 1476): 	at android.os.Parcel.createExceptionOrNull(Parcel.java:3061)
+12-11 06:37:27.916 W/PeoplePU( 1476): 	at android.os.Parcel.createException(Parcel.java:3041)
+12-11 06:37:27.916 W/PeoplePU( 1476): 	at android.os.Parcel.readException(Parcel.java:3024)
+12-11 06:37:27.916 W/PeoplePU( 1476): 	at android.os.Parcel.readException(Parcel.java:2966)
+12-11 06:37:27.916 W/PeoplePU( 1476): Caused by: android.os.RemoteException: Remote stack trace:
+12-11 06:37:27.919 W/PeoplePU( 1476): java.lang.IllegalArgumentException: Unknown component: ComponentInfo{com.google.android.syncadapters.contacts/com.google.android.syncadapters.contacts.ContactsSyncAdapterService}
+12-11 06:37:27.919 W/PeoplePU( 1476): 	at android.os.Parcel.createExceptionOrNull(Parcel.java:3061)
+12-11 06:37:27.919 W/PeoplePU( 1476): 	at android.os.Parcel.createException(Parcel.java:3041)
+12-11 06:37:27.919 W/PeoplePU( 1476): 	at android.os.Parcel.readException(Parcel.java:3024)
+12-11 06:37:27.919 W/PeoplePU( 1476): 	at android.os.Parcel.readException(Parcel.java:2966)
+12-11 06:37:27.919 W/PeoplePU( 1476): java.lang.IllegalArgumentException: Unknown component: ComponentInfo{com.google.android.syncadapters.contacts/com.google.android.syncadapters.contacts.ProxyGalProvider}
+12-11 06:37:27.919 W/PeoplePU( 1476): 	at android.os.Parcel.createExceptionOrNull(Parcel.java:3061)
+12-11 06:37:27.919 W/PeoplePU( 1476): 	at android.os.Parcel.createException(Parcel.java:3041)
+12-11 06:37:27.919 W/PeoplePU( 1476): 	at android.os.Parcel.readException(Parcel.java:3024)
+12-11 06:37:27.919 W/PeoplePU( 1476): 	at android.os.Parcel.readException(Parcel.java:2966)
+12-11 06:37:28.357 W/SemanticLocation( 1393): java.util.concurrent.TimeoutException: Waited 5000 milliseconds (plus 199392 nanoseconds delay) for dlnx@618b7fe[status=PENDING, info=[function=[bzrs@d09eb5f]]]
+12-11 06:37:28.402 W/NetworkScheduler( 1393): java.lang.IllegalArgumentException: Only the following extra parameter types are supported: Integer, Long, Double, String, Boolean, and nested Bundles with the same restrictions.
+12-11 06:37:28.673 E/bwel    ( 1393): java.lang.InterruptedException
+12-11 06:37:28.734 E/PhenotypeFlagCommitter( 1476): java.util.concurrent.TimeoutException: Timed out waiting for Task
+12-11 06:37:28.862 W/Conscrypt( 1393): Could not set socket write timeout: java.net.SocketException: Socket closed
+12-11 06:37:28.998 W/Conscrypt( 1393): Could not set socket write timeout: java.net.SocketException: Socket closed
+12-11 06:37:29.026 W/GLSUser ( 1393): [AppCertManager] Exception while requesting key: 
+12-11 06:37:29.026 W/GLSUser ( 1393): java.io.IOException: Invalid device key response.
+12-11 06:37:29.373 I/SemanticLocation( 1393): java.io.FileNotFoundException: /data/user/0/com.google.android.gms/files/default_model_bundle_metadata.pb: open failed: ENOENT (No such file or directory)
+12-11 06:37:29.373 I/SemanticLocation( 1393): Caused by: android.system.ErrnoException: open failed: ENOENT (No such file or directory)
+12-11 06:37:29.411 I/SemanticLocation( 1393): java.io.FileNotFoundException: /data/user/0/com.google.android.gms/files/model_bundle_metadata.pb: open failed: ENOENT (No such file or directory)
+12-11 06:37:29.411 I/SemanticLocation( 1393): Caused by: android.system.ErrnoException: open failed: ENOENT (No such file or directory)
+12-11 06:37:29.481 I/SemanticLocation( 1393): java.io.FileNotFoundException: /data/user/0/com.google.android.gms/files/model_bundle_metadata.pb: open failed: ENOENT (No such file or directory)
+12-11 06:37:29.481 I/SemanticLocation( 1393): Caused by: android.system.ErrnoException: open failed: ENOENT (No such file or directory)
+12-11 06:37:29.488 W/ModernMediaScanner( 1552): android.database.sqlite.SQLiteConstraintException: UNIQUE constraint failed: files._data (code 2067 SQLITE_CONSTRAINT_UNIQUE)
+12-11 06:37:29.691 W/Conscrypt( 1393): Could not set socket write timeout: java.net.SocketException: Socket closed
+12-11 06:37:29.767 W/RingtonePlayer(  833): java.io.IOException: setDataSource failed.: status=0x80000000
+12-11 06:37:29.825 W/Conscrypt( 1393): Could not set socket write timeout: java.net.SocketException: Socket closed
+12-11 06:37:30.622 W/Conscrypt( 1476): Could not set socket write timeout: java.net.SocketException: Socket closed
+12-11 06:37:30.649 W/Conscrypt( 1476): Could not set socket write timeout: java.net.SocketException: Socket closed
+12-11 06:37:30.713 W/PhenotypeRegOp( 1476): java.util.concurrent.TimeoutException: Timed out waiting for Task
+12-11 06:37:32.326 W/ModernMediaScanner( 1552): android.database.sqlite.SQLiteConstraintException: UNIQUE constraint failed: files._data (code 2067 SQLITE_CONSTRAINT_UNIQUE)
+12-11 06:37:32.326 W/ModernMediaScanner( 1552): android.database.sqlite.SQLiteConstraintException: UNIQUE constraint failed: files._data (code 2067 SQLITE_CONSTRAINT_UNIQUE)
+12-11 06:37:33.002 W/ModernMediaScanner( 1552): android.database.sqlite.SQLiteConstraintException: UNIQUE constraint failed: files._data (code 2067 SQLITE_CONSTRAINT_UNIQUE)
+12-11 06:37:33.065 W/MediaProvider( 1552): java.io.IOException: Failed to update quota type for /storage/emulated/0/Android
+12-11 06:37:33.068 W/MediaProvider( 1552): java.io.IOException: Failed to update quota type for /storage/emulated/0/Android/media
+12-11 06:37:33.583 W/AsyncOperation( 1393): OperationException[Status{statusCode=Stale snapshot for com.google.android.libraries.search.device#com.google.android.tts(change count changed - expected 1  but was 0), resolution=null}]
+12-11 06:37:33.711 W/AsyncOperation( 1393): OperationException[Status{statusCode=Stale snapshot for com.google.android.libraries.search.audio.device#com.google.android.tts(change count changed - expected 1  but was 0), resolution=null}]
