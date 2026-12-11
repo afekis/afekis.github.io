@@ -202,6 +202,12 @@ button,input,select,textarea{font:inherit;color:inherit}
 .gal{display:flex;overflow-x:auto;scroll-snap-type:x mandatory;scrollbar-width:none;background:#fff}
 .gal::-webkit-scrollbar{display:none}
 .gal img{flex:0 0 100%;width:100%;aspect-ratio:1;object-fit:cover;scroll-snap-align:start}
+.dopt{display:grid;gap:10px}
+.dcard{display:flex;gap:12px;align-items:center;padding:14px;border:1.5px solid var(--line);border-radius:14px;cursor:pointer;background:var(--card)}
+.dcard:has(input:checked){border-color:var(--plum);background:var(--blush)}
+.dcard input{width:20px;height:20px;accent-color:var(--plum);flex:none}
+.dcard span{display:grid}.dcard small{color:var(--mute);font-size:13px}
+.dinfo{padding:12px 14px;border-radius:14px;background:var(--blush);font-size:15px}
 .oline{display:grid;grid-template-columns:64px minmax(0,1fr) auto;gap:12px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line)}
 .oline img{width:64px;height:64px;border-radius:12px;object-fit:cover;background:#fff}
 .fly{position:fixed;z-index:95;object-fit:cover;pointer-events:none;transition:all .75s cubic-bezier(.5,-.3,.7,1)}
@@ -325,7 +331,7 @@ const fromRow=r=>({id:r.id,name:r.name,cat:r.cat,price:r.price,discount:r.discou
 async function sync(){if(!sb)return;try{
   const [p,s]=await Promise.all([sb.from('products').select('*').order('sort').order('created_at'),sb.from('settings').select('*').eq('id',1).single()]);
   if(p.error||s.error)throw p.error||s.error;const st=s.data;
-  D.products=p.data.map(fromRow);D.settings={...D.settings,name:st.name,tag:st.tag,telegram:st.telegram,phone:st.phone,saleEnd:Date.parse(st.sale_end),cats:st.cats||[]};
+  D.products=p.data.map(fromRow);D.settings={...D.settings,name:st.name,tag:st.tag,telegram:st.telegram,phone:st.phone,saleEnd:Date.parse(st.sale_end),cats:st.cats||[],pickup:st.pickup_addr,feeT:st.fee_tashkent,feeR:st.fee_region};
   save(KCACHE,{products:D.products,settings:D.settings});rerender()}catch(e){console.warn('sync',e)}}
 function rerender(){if(location.hash==='#admin'){if(!edit)renderAdmin()}else if(!stack.length)({home:renderHome,search:renderSearch,cats:renderCats,cart:renderCart,prof:renderProf})[tabNow]();updBadge()}
 let tabNow='home',hCat='Hammasi',sCat='',query='',slide=0,autoI;
@@ -348,7 +354,7 @@ const he=v=>String(v??'').replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;
 function orderHtml(o){const tel=o.phone.replace(/[^\d+]/g,'');
   return `🛍 <b>Yangi buyurtma ${he(o.id)}</b>\n${he(new Date(o.date).toLocaleString('ru-RU'))}\n\n`+
   o.items.map(i=>`• ${he(i.name)} × ${i.qty} = <b>${he(fmt(i.price*i.qty))}</b>`).join('\n')+
-  `\n\n💰 <b>Jami: ${he(fmt(o.total))}</b>\n\n👤 Ism: ${he(o.name)}\n📞 Tel: ${he(tel||o.phone)}\n📍 Manzil: ${he(o.address)}`+(o.note?`\n💬 Izoh: ${he(o.note)}`:'')}
+  (o.delivery?`\n🚚 ${he(o.delivery.method)}${o.delivery.region?' · '+he(o.delivery.region):''}: ${o.delivery.fee?he(fmt(o.delivery.fee)):'bepul'}`:'')+`\n\n💰 <b>Jami: ${he(fmt(o.total))}</b>\n\n👤 Ism: ${he(o.name)}\n📞 Tel: ${he(tel||o.phone)}\n📍 Manzil: ${he(o.address)}`+(o.delivery&&o.delivery.lat!=null?`\n🗺 <a href="${mapUrl(o.delivery)}">Lokatsiyani xaritada ochish</a>`:'')+(o.note?`\n💬 Izoh: ${he(o.note)}`:'')}
 
 /* Buyurtmani rasmlari bilan botga yuborish */
 function toJpeg(src){return new Promise(res=>{const im=new Image();im.onload=()=>{try{const M=900,k=Math.min(1,M/Math.max(im.naturalWidth||400,im.naturalHeight||400));const c=document.createElement('canvas');c.width=Math.round((im.naturalWidth||400)*k);c.height=Math.round((im.naturalHeight||400)*k);const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);x.drawImage(im,0,0,c.width,c.height);c.toBlob(b=>res(b),'image/jpeg',.85)}catch(e){res(null)}};im.onerror=()=>res(null);im.src=src})}
@@ -360,7 +366,8 @@ async function tgOrder(o){
   for(const id of ids){try{
     if(photos.length===1&&text.length<1000){const f=new FormData();f.append('chat_id',id);f.append('photo',photos[0].b,'sumka.jpg');f.append('caption',text);f.append('parse_mode','HTML');const j=await (await fetch(api+'sendPhoto',{method:'POST',body:f})).json();if(j.ok){ok++;continue}}
     else if(photos.length){const f=new FormData();f.append('chat_id',id);f.append('media',JSON.stringify(photos.map((x,i)=>({type:'photo',media:'attach://p'+i,caption:`${x.it.name} × ${x.it.qty}`}))));photos.forEach((x,i)=>f.append('p'+i,x.b,'p'+i+'.jpg'));await fetch(api+'sendMediaGroup',{method:'POST',body:f})}
-    const j=await (await fetch(api+'sendMessage',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({chat_id:id,text,parse_mode:'HTML'})})).json();if(j.ok)ok++}catch(e){}}
+    const j=await (await fetch(api+'sendMessage',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({chat_id:id,text,parse_mode:'HTML'})})).json();if(j.ok)ok++}catch(e){}
+    try{if(o.delivery&&o.delivery.lat!=null)await fetch(api+'sendLocation',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({chat_id:id,latitude:o.delivery.lat,longitude:o.delivery.lng})})}catch(e){}}
   return ok>0}
 
 /* ===== OYNALAR ===== */
@@ -457,28 +464,64 @@ function renderCart(){const l=items();
 $('#cartBody').onclick=e=>{const d=e.target.dataset;if(e.target.id==='toCheck')return winCheckout();const it=cart.find(c=>c.id===(d.inc||d.dec||d.rm));if(!it)return;if(d.inc)it.qty++;if(d.dec)it.qty--;if(d.rm||it.qty<1)cart=cart.filter(c=>c!==it);save(KC,cart);updBadge();renderCart()};
 
 /* ===== RASMIYLASHTIRISH OYNASI ===== */
-function winCheckout(){const l=items();if(!l.length)return;
+const REGIONS=['Toshkent shahri','Toshkent viloyati','Andijon','Buxoro','Farg\'ona','Jizzax','Xorazm','Namangan','Navoiy','Qashqadaryo','Qoraqalpog\'iston','Samarqand','Sirdaryo','Surxondaryo'];
+const delivFee=d=>d.type==='pickup'?0:(d.region==='Toshkent shahri'?(D.settings.feeT??25000):(D.settings.feeR??35000));
+const delivName=d=>d.type==='pickup'?"O'zi olib ketadi":(d.region==='Toshkent shahri'?'Yandex orqali yetkazish':'BTS orqali jo\'natish');
+const mapUrl=d=>d.lat!=null?`https://yandex.uz/maps/?pt=${d.lng},${d.lat}&z=17&l=map`:'';
+function winCheckout(){const l=items();if(!l.length)return;const dv={type:'delivery',region:'Toshkent shahri',lat:null,lng:null};
   win('Rasmiylashtirish',`<div class="pad"><h2 style="font-size:20px;margin-bottom:6px">Buyurtmangiz</h2>
   ${l.map(c=>`<div class="oline"><img src="${esc(img0(c.p))}" alt="${esc(c.p.name)}"><div><b style="font-size:15px">${esc(c.p.name)}</b><br><span class="note">${c.qty} dona × ${fmt(final(c.p))}</span></div><span class="price">${fmt(final(c.p)*c.qty)}</span></div>`).join('')}
-  <form id="ordF" style="display:grid;gap:12px;margin-top:18px"><h2 style="font-size:20px">Ma'lumotlaringiz</h2>
+  <form id="ordF" style="display:grid;gap:12px;margin-top:18px">
+  <h2 style="font-size:20px">Qanday olasiz?</h2>
+  <div class="dopt" id="dOpts">
+    <label class="dcard"><input type="radio" name="dt" value="delivery" checked><span><b>Yetkazib berish</b><small>Toshkentga Yandex, viloyatlarga BTS orqali</small></span></label>
+    <label class="dcard"><input type="radio" name="dt" value="pickup"><span><b>O'zim borib olaman</b><small>Bepul</small></span></label>
+  </div>
+  <div id="dBox" style="display:grid;gap:12px">
+    <label class="f">Hudud<select id="oR">${REGIONS.map(r=>`<option>${esc(r)}</option>`).join('')}</select></label>
+    <div class="dinfo" id="dInfo"></div>
+    <button type="button" class="btn alt w" id="oLoc">📍 Lokatsiyamni yuborish</button>
+    <span class="note" id="locSt">Kuryer aniq joyni topishi uchun lokatsiyangizni yuboring.</span>
+    <label class="f">Manzil (ko'cha, uy, xonadon, mo'ljal)<input id="oA" autocomplete="street-address" value="${esc(U.address)}"></label>
+  </div>
+  <div id="pBox" class="dinfo hidden"></div>
+  <h2 style="font-size:20px;margin-top:6px">Ma'lumotlaringiz</h2>
   <label class="f">Ismingiz<input required id="oN" autocomplete="name" value="${esc(U.name)}"></label>
   <label class="f">Telefon<input required id="oP" type="tel" placeholder="+998 90 123 45 67" autocomplete="tel" pattern="[+]?[0-9 ()-]{9,18}" title="Masalan: +998 90 123 45 67" value="${esc(U.phone)}"></label>
-  <label class="f">Manzil<input required id="oA" autocomplete="street-address" value="${esc(U.address)}"></label>
-  <label class="f">Izoh (ixtiyoriy)<textarea id="oC" rows="2"></textarea></label></form></div>`,
-  `<div style="flex:1"><span class="note">Jami</span><br><b class="price" style="font-size:19px">${fmt(total())}</b></div><button class="btn hot" form="ordF" style="flex:1.3" id="oBtn">Tasdiqlash</button>`,
-  w=>{w.querySelector('#ordF').onsubmit=async ev=>{ev.preventDefault();const bt=w.querySelector('#oBtn');bt.disabled=true;bt.textContent='Yuborilmoqda…';
-    U={name:w.querySelector('#oN').value.trim(),phone:w.querySelector('#oP').value.trim(),address:w.querySelector('#oA').value.trim()};save(KU,U);
-    const o={id:'B'+Date.now().toString(36).toUpperCase().slice(-5)+Math.random().toString(36).slice(2,4).toUpperCase(),items:items().map(c=>({pid:c.id,name:c.p.name,qty:c.qty,price:final(c.p)})),total:total(),...U,note:w.querySelector('#oC').value.trim(),date:Date.now(),status:'Yangi'};
-    const sent=botOn()&&await tgOrder(o);o.sent=!!sent;
-    if(sb){const {error}=await sb.from('orders').insert({id:o.id,items:o.items,total:Math.round(o.total),name:o.name,phone:o.phone,address:o.address,note:o.note,sent:o.sent});if(error)console.warn('order',error)}
-    D.orders.unshift(o);persist();cart=[];save(KC,cart);updBadge();renderCart();
-    closeAll();setTimeout(()=>winDone(o),RED?0:360)}})}
+  <label class="f">Izoh (ixtiyoriy)<textarea id="oC" rows="2"></textarea></label>
+  <div class="sum"><div><span>Mahsulotlar</span><span class="price">${fmt(total())}</span></div><div><span id="sDl">Yetkazish</span><span class="price" id="sDf"></span></div><div class="t"><b>Jami</b><b class="price" id="sTot"></b></div></div>
+  </form></div>`,
+  `<div style="flex:1"><span class="note">Jami</span><br><b class="price" style="font-size:19px" id="bTot"></b></div><button class="btn hot" form="ordF" style="flex:1.3" id="oBtn">Tasdiqlash</button>`,
+  w=>{const $w=s=>w.querySelector(s);
+    const upd=()=>{dv.type=$w('input[name=dt]:checked').value;dv.region=$w('#oR').value;const pick=dv.type==='pickup';
+      $w('#dBox').classList.toggle('hidden',pick);$w('#pBox').classList.toggle('hidden',!pick);$w('#oA').required=!pick;
+      $w('#pBox').innerHTML=`<b>Olib ketish manzili:</b><br>${esc(D.settings.pickup||'')}<br><span class="note">Buyurtmadan keyin qo'ng'iroq qilib, vaqtini kelishamiz.</span>`;
+      const tash=dv.region==='Toshkent shahri';
+      $w('#dInfo').innerHTML=tash?`<b>Yandex orqali yetkazish — ${fmt(delivFee(dv))}</b><br><span class="note">Toshkent ichida, odatda shu kuni yoki ertasiga. Narx masofaga qarab biroz farq qilishi mumkin.</span>`
+        :`<b>BTS orqali jo'natish — ${fmt(delivFee(dv))}</b><br><span class="note">${esc(dv.region)}dagi BTS filialiga 2–4 kunda yetib boradi. Yuborilganda kuzatuv raqamini beramiz.</span>`;
+      const f=delivFee(dv);$w('#sDl').textContent=pick?"Olib ketish":delivName(dv);$w('#sDf').textContent=f?fmt(f):'Bepul';$w('#sTot').textContent=fmt(total()+f);$w('#bTot').textContent=fmt(total()+f)};
+    $w('#dOpts').onchange=upd;$w('#oR').onchange=upd;upd();
+    $w('#oLoc').onclick=()=>{const st=$w('#locSt');if(!navigator.geolocation){st.textContent="Brauzeringiz lokatsiyani qo'llamaydi — manzilni batafsil yozing.";return}
+      st.textContent='Lokatsiya aniqlanmoqda…';navigator.geolocation.getCurrentPosition(p=>{dv.lat=+p.coords.latitude.toFixed(6);dv.lng=+p.coords.longitude.toFixed(6);
+        st.innerHTML=`<span style="color:var(--ok);font-weight:700">✓ Lokatsiya olindi</span> · <a href="${esc(mapUrl(dv))}" target="_blank" rel="noopener">xaritada ko'rish</a>`;$w('#oLoc').textContent='📍 Lokatsiyani yangilash'},
+        e=>{st.textContent=e.code===1?"Lokatsiyaga ruxsat berilmadi. Telefon sozlamalarida ruxsat bering yoki manzilni batafsil yozing.":"Lokatsiyani aniqlab bo'lmadi — manzilni batafsil yozing."},{enableHighAccuracy:true,timeout:15000,maximumAge:60000})};
+    $w('#ordF').onsubmit=async ev=>{ev.preventDefault();upd();
+      if(dv.type==='delivery'&&dv.region==='Toshkent shahri'&&dv.lat==null&&!$w('#oLoc').dataset.warned){$w('#oLoc').dataset.warned=1;$w('#locSt').innerHTML='<b style="color:var(--hot)">Yandex kuryeri uchun lokatsiya kerak. "Lokatsiyamni yuborish"ni bosing</b> (yoki manzilni batafsil yozib, yana Tasdiqlashni bosing).';$w('#oLoc').scrollIntoView({block:'center'});return}
+      const bt=$w('#oBtn');bt.disabled=true;bt.textContent='Yuborilmoqda…';
+      const pick=dv.type==='pickup';const addr=pick?"O'zi olib ketadi":$w('#oA').value.trim();
+      U={name:$w('#oN').value.trim(),phone:$w('#oP').value.trim(),address:pick?U.address:addr};save(KU,U);
+      const fee=delivFee(dv);const delivery={type:dv.type,method:delivName(dv),region:pick?'':dv.region,fee,lat:dv.lat,lng:dv.lng};
+      const o={id:'B'+Date.now().toString(36).toUpperCase().slice(-5)+Math.random().toString(36).slice(2,4).toUpperCase(),items:items().map(c=>({pid:c.id,name:c.p.name,qty:c.qty,price:final(c.p)})),total:total()+fee,name:U.name,phone:U.phone,address:addr,delivery,note:$w('#oC').value.trim(),date:Date.now(),status:'Yangi'};
+      const sent=botOn()&&await tgOrder(o);o.sent=!!sent;
+      if(sb){const {error}=await sb.from('orders').insert({id:o.id,items:o.items,total:Math.round(o.total),name:o.name,phone:o.phone,address:o.address,note:o.note,sent:o.sent,delivery});if(error)console.warn('order',error)}
+      D.orders.unshift(o);persist();cart=[];save(KC,cart);updBadge();renderCart();
+      closeAll();setTimeout(()=>winDone(o),RED?0:360)}})}
 function winDone(o){
-  const msg=`Yangi buyurtma ${o.id}\n${o.items.map(i=>`• ${i.name} × ${i.qty} = ${fmt(i.price*i.qty)}`).join('\n')}\nJami: ${fmt(o.total)}\nIsm: ${o.name}\nTel: ${o.phone}\nManzil: ${o.address}${o.note?'\nIzoh: '+o.note:''}`;
+  const msg=`Yangi buyurtma ${o.id}\n${o.items.map(i=>`• ${i.name} × ${i.qty} = ${fmt(i.price*i.qty)}`).join('\n')}${o.delivery?`\nYetkazish: ${o.delivery.method}${o.delivery.region?' ('+o.delivery.region+')':''} — ${o.delivery.fee?fmt(o.delivery.fee):'bepul'}`:''}\nJami: ${fmt(o.total)}\nIsm: ${o.name}\nTel: ${o.phone}\nManzil: ${o.address}${o.delivery&&o.delivery.lat!=null?'\nLokatsiya: '+mapUrl(o.delivery):''}${o.note?'\nIzoh: '+o.note:''}`;
   const tg=D.settings.telegram?`https://t.me/${encodeURIComponent(D.settings.telegram)}?text=${encodeURIComponent(msg)}`:'';
   win('Buyurtma',`<div class="pad" style="text-align:center;display:grid;gap:12px;justify-items:center;padding-top:30px">
   <div class="oi" style="justify-content:center">${o.items.slice(0,4).map(i=>`<img src="${esc(img0(prod(i.pid)))}" alt="" style="width:72px;height:72px;border-radius:16px">`).join('')}</div>
-  <h2 style="font-size:30px">Rahmat, ${esc(o.name)}!</h2><p style="margin:0">Buyurtma raqami: <b>${esc(o.id)}</b><br>Jami: <b class="price">${fmt(o.total)}</b></p>
+  <h2 style="font-size:30px">Rahmat, ${esc(o.name)}!</h2><p style="margin:0">Buyurtma raqami: <b>${esc(o.id)}</b><br>${o.delivery?esc(o.delivery.method)+(o.delivery.region?' · '+esc(o.delivery.region):'')+'<br>':''}Jami: <b class="price">${fmt(o.total)}</b></p>
   ${o.sent?`<p class="note" style="margin:0">Buyurtmangiz qabul qilindi. Tez orada <b>${esc(o.phone)}</b> raqamiga qo'ng'iroq qilamiz.</p>`:`<p class="note" style="margin:0">Buyurtmani sotuvchiga yuborish uchun pastdagi tugmani bosing.</p>`}</div>`,
   o.sent?`<button class="btn w" id="dOk">Xaridni davom ettirish</button>`:(tg?`<a class="btn hot w" style="display:grid;place-items:center;text-decoration:none" href="${esc(tg)}" target="_blank" rel="noopener">Telegramda yuborish</a>`:`<button class="btn w" id="dOk">Yopish</button>`),
   w=>{const b=w.querySelector('#dOk');if(b)b.onclick=()=>{back();setTab('home')}})}
@@ -570,7 +613,7 @@ async function renderAdmin(){
     const ST=['Yangi','Qabul qilindi','Yetkazilmoqda','Yetkazildi','Bekor'];
     b.innerHTML=`<div class="tools" style="margin-top:0"><h2 style="font-size:28px">Buyurtmalar (${aOrders.length})</h2><button class="btn alt" id="oRef">Yangilash</button></div>
     ${aOrders.length?`<table class="stack"><thead><tr><th>№</th><th>Sana</th><th>Mijoz</th><th>Mahsulotlar</th><th>Jami</th><th>Holat</th></tr></thead><tbody>${aOrders.map(o=>`<tr><td><b>${esc(o.id)}</b>${o.sent?'<br><span class="note">botga yuborildi ✓</span>':''}</td><td>${esc(new Date(o.created_at).toLocaleString('ru-RU'))}</td>
-    <td>${esc(o.name)}<br><a href="tel:${esc(String(o.phone).replace(/[^\d+]/g,''))}">${esc(o.phone)}</a><br><span class="note">${esc(o.address)}</span>${o.note?`<br><span class="note">💬 ${esc(o.note)}</span>`:''}</td>
+    <td>${esc(o.name)}<br><a href="tel:${esc(String(o.phone).replace(/[^\d+]/g,''))}">${esc(o.phone)}</a><br><span class="note">${esc(o.address)}</span>${o.delivery&&o.delivery.method?`<br><b style="font-size:13px">🚚 ${esc(o.delivery.method)}${o.delivery.region?' · '+esc(o.delivery.region):''} · ${o.delivery.fee?fmt(o.delivery.fee):'bepul'}</b>`:''}${o.delivery&&o.delivery.lat!=null?`<br><a href="${esc(mapUrl(o.delivery))}" target="_blank" rel="noopener">📍 Lokatsiya</a>`:''}${o.note?`<br><span class="note">💬 ${esc(o.note)}</span>`:''}</td>
     <td>${(o.items||[]).map(i=>`<div style="display:flex;gap:8px;align-items:center;margin:2px 0"><img src="${esc(img0(prod(i.pid)))}" alt="" style="width:40px;height:40px">${esc(i.name)} × ${Number(i.qty)||0}${SRC[i.pid]?` · <a href="${esc(SRC[i.pid].url)}" target="_blank" rel="noopener">AliExpress ↗</a>`:''}</div>`).join('')}</td><td class="n price">${fmt(o.total)}</td>
     <td><select class="inl" data-o="${esc(o.id)}">${ST.map(s=>`<option ${s===o.status?'selected':''}>${s}</option>`).join('')}</select></td></tr>`).join('')}</tbody></table>`:busy("Hali buyurtma yo'q.")}`;
     $('#oRef').onclick=()=>renderAdmin();
@@ -582,14 +625,17 @@ async function renderAdmin(){
     <label class="f">Do'kon nomi<input id="sN" value="${esc(s.name)}"></label><label class="f">Shior<input id="sT" value="${esc(s.tag)}"></label>
     <label class="f">Telegram (@siz)<input id="sTg" value="${esc(s.telegram)}"></label><label class="f">Telefon<input id="sPh" value="${esc(s.phone)}" placeholder="+998 …"></label>
     <label class="f wide">Kategoriyalar (vergul bilan)<input id="sC" value="${esc(s.cats.join(', '))}"></label>
+    <label class="f wide">O'zi olib ketish manzili<input id="sPk" value="${esc(s.pickup||'')}"></label>
+    <label class="f">Toshkent — Yandex yetkazish (so'm)<input id="sFT" type="number" min="0" step="1000" value="${s.feeT??25000}"></label>
+    <label class="f">Viloyatlar — BTS (so'm)<input id="sFR" type="number" min="0" step="1000" value="${s.feeR??35000}"></label>
     <div class="f wide"><button class="btn">Saqlash</button></div></form>
     <hr style="border:0;border-top:1px solid var(--line);margin:24px 0"><h3 style="font-size:22px;margin-bottom:8px">Admin parolini o'zgartirish</h3>
     <form id="pwF" class="frm"><label class="f">Yangi parol<input id="nPw" type="password" autocomplete="new-password" minlength="4" required></label><div class="f">&nbsp;<button class="btn alt">Parolni yangilash</button></div></form>
     <hr style="border:0;border-top:1px solid var(--line);margin:24px 0"><h3 style="font-size:22px;margin-bottom:8px">Telegram bot</h3>
     <p style="margin:0 0 10px">Holat: ${botOn()?'<b style="color:var(--ok)">Ulangan ✓</b> — buyurtmalar rasmlari bilan botga keladi':'<b style="color:var(--hot)">Ulanmagan</b>'}</p>
     <div style="display:flex;gap:10px;flex-wrap:wrap"><button class="btn alt" id="tgTest" ${botOn()?'':'disabled style="opacity:.5"'}>Sinov xabari yuborish</button></div><div id="tgOut" class="note" style="margin-top:10px"></div>`;
-    $('#setF').onsubmit=async e=>{e.preventDefault();const row={name:$('#sN').value.trim()||s.name,tag:$('#sT').value.trim(),telegram:$('#sTg').value.trim().replace(/^@/,''),phone:$('#sPh').value.trim(),cats:$('#sC').value.split(',').map(x=>x.trim()).filter(Boolean)};
-      const {error}=await sb.from('settings').update(row).eq('id',1);if(error)return toast('Xato: '+error.message);Object.assign(D.settings,row);save(KCACHE,{products:D.products,settings:D.settings});toast('Saqlandi — hammaga ko\'rinadi')};
+    $('#setF').onsubmit=async e=>{e.preventDefault();const row={name:$('#sN').value.trim()||s.name,tag:$('#sT').value.trim(),telegram:$('#sTg').value.trim().replace(/^@/,''),phone:$('#sPh').value.trim(),cats:$('#sC').value.split(',').map(x=>x.trim()).filter(Boolean),pickup_addr:$('#sPk').value.trim(),fee_tashkent:Math.max(0,Math.round(+$('#sFT').value||0)),fee_region:Math.max(0,Math.round(+$('#sFR').value||0))};
+      const {error}=await sb.from('settings').update(row).eq('id',1);if(error)return toast('Xato: '+error.message);Object.assign(D.settings,row,{pickup:row.pickup_addr,feeT:row.fee_tashkent,feeR:row.fee_region});save(KCACHE,{products:D.products,settings:D.settings});toast('Saqlandi — hammaga ko\'rinadi')};
     $('#pwF').onsubmit=async e=>{e.preventDefault();const {error}=await sb.auth.updateUser({password:PW($('#nPw').value)});toast(error?authMsg(error.message):'Parol yangilandi');if(!error)$('#nPw').value=''};
     $('#tgTest').onclick=async()=>{$('#tgOut').textContent='Yuborilmoqda…';const ok=await tgSend(`✅ <b>${he(s.name)}</b> sayti botga ulangan. Buyurtmalar shu yerga keladi.`);$('#tgOut').innerHTML=ok?'<b style="color:var(--ok)">Yuborildi ✓</b>':'Yuborilmadi. Botga /start yozganingizni tekshiring.'};
   }
