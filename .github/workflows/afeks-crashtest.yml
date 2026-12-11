@@ -1,0 +1,55 @@
+# AFEKS ilovasini Android emulyatorida ishga tushirib, logcat'ni "crashlog" branch'iga yozadi (xatoni topish uchun).
+name: AFEKS ilova sinovi (emulyator)
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [".github/workflows/afeks-crashtest.yml", "afeks-design/mobile/crashtest.trigger"]
+permissions:
+  contents: write
+jobs:
+  emu:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: afeks-design/mobile
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: afeks-design/mobile/package-lock.json }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: "17" }
+      - uses: gradle/actions/setup-gradle@v4
+      - run: npm ci
+      - run: npx expo prebuild -p android --no-install
+      - name: APK (x86_64, emulyator uchun)
+        working-directory: afeks-design/mobile/android
+        run: ./gradlew assembleRelease --no-daemon -PreactNativeArchitectures=x86_64
+      - name: KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - name: Emulyatorda ishga tushirish
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          working-directory: afeks-design/mobile
+          script: |
+            adb install -r android/app/build/outputs/apk/release/app-release.apk
+            adb logcat -c
+            adb shell monkey -p uz.afeks.design -c android.intent.category.LAUNCHER 1
+            sleep 25
+            adb logcat -d -v time > /tmp/logcat.txt || true
+            adb shell pidof uz.afeks.design > /tmp/pid.txt || echo "OLDI (process yo'q)" > /tmp/pid.txt
+            adb exec-out screencap -p > /tmp/screen.png || true
+      - name: Natijani crashlog branch'iga yozish
+        working-directory: .
+        run: |
+          mkdir -p /tmp/out && cp /tmp/logcat.txt /tmp/pid.txt /tmp/screen.png /tmp/out/ 2>/dev/null || true
+          grep -E "AndroidRuntime|FATAL|ReactNative|ReactNativeJS|uz.afeks|Exception|Error" /tmp/logcat.txt | head -400 > /tmp/out/crash.txt || true
+          cd /tmp/out && git init -q && git checkout -q -b crashlog && git add -A && git -c user.name=ci -c user.email=ci@x commit -qm "crashlog ${GITHUB_RUN_ID}"
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${GITHUB_REPOSITORY}.git" crashlog
