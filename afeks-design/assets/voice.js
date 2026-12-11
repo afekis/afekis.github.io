@@ -4,7 +4,7 @@ import { shell } from "./shell.js";
 
 const MAX = 2500;
 const STYLES = [["tabiiy", "Tabiiy"], ["xotirjam", "Xotirjam"], ["quvnoq", "Quvnoq"], ["jiddiy", "Jiddiy (diktor)"], ["hikoya", "Hikoyachi"], ["sekin", "Sekin va aniq"]];
-const SCRIPT = "Assalomu alaykum! Men bugun o‘z ovozimni yozib olyapman. Bu matnni sekin va aniq o‘qiyman, shunda sun’iy intellekt ovozimni yaxshi o‘rganadi. Har bir so‘zni tiniq aytaman, ortiqcha shovqin bo‘lmasin. Rahmat va omad!";
+const SCRIPT = "Salom! Bugun kun juda yaxshi o‘tyapti. Ertalab do‘stim bilan choy ichdik, keyin ishga keldim. Rostini aytsam, yangi loyiha meni juda qiziqtiryapti — natijasini ko‘rishga shoshilyapman. Sizchi, bugun nima rejalaringiz bor? Kechqurun vaqtingiz bo‘lsa, albatta qo‘ng‘iroq qiling!";
 const TABS = [["tts", "Matndan nutq", "wave"], ["clone", "Ovoz klonlash", "mic"], ["voices", "Mening ovozlarim", "speaker"], ["history", "Tarix", "refresh"]];
 const cloneReady = () => !!(state.appSettings.clone_cloud || String(state.appSettings.voicestudio_url ?? "").trim() || String(state.appSettings.clone_url ?? "").trim());
 
@@ -128,7 +128,7 @@ function cloneTab(body) {
     time.textContent = fl.name.slice(0, 40);
   } });
   const recPane = h("div", { class: "vs-recpane" },
-    h("small", { class: "muted" }, "Quyidagi matnni tinch joyda, tabiiy ovozda o‘qing (15–30 soniya):"),
+    h("small", { class: "muted" }, "Quyidagi matnni tinch joyda, do‘stingiz bilan gaplashayotgandek odatdagi tezlik va ohangda o‘qing (20–30 soniya). Sekin yoki «diktor» bo‘lib o‘qimang — klon aynan siz qanday gapirsangiz, shunday gapiradi:"),
     h("blockquote", { class: "clone-text" }, SCRIPT),
     h("div", { class: "row", style: { gap: "14px" } }, recBtn, time));
   const upPane = h("div", { class: "vs-recpane" },

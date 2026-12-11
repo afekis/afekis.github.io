@@ -158,6 +158,66 @@ async function refBlob(url: string) {
 }
 const fname = (b: Blob) => /mpeg|mp3/.test(b.type) ? "ref.mp3" : /mp4|m4a|aac/.test(b.type) ? "ref.m4a" : /webm/.test(b.type) ? "ref.webm" : "ref.wav";
 
+
+// ---------------------------------------------------------------- Tabiiylik: namuna matni va o'zbekcha matn tayyorlash
+/** Namunadagi haqiqiy gapni Whisper bilan yozib oladi: references matni audioga aniq mos kelsa, klon ohangi tabiiy chiqadi. */
+async function ensureRef(v: VoiceRow) {
+  if (v.ext?.ref_v === 2 || !env("GROQ_API_KEY")) return;
+  try {
+    const blob = await refBlob(v.audio_url);
+    const f = new FormData();
+    f.append("file", blob, fname(blob));
+    f.append("model", "whisper-large-v3");
+    f.append("response_format", "json");
+    f.append("temperature", "0");
+    if (v.ref_text) f.append("prompt", String(v.ref_text).slice(0, 400));
+    const r = await fetch("https://api.groq.com/openai/v1/audio/transcriptions", { method: "POST", headers: { Authorization: `Bearer ${env("GROQ_API_KEY")}` }, body: f, signal: AbortSignal.timeout(30_000) });
+    if (!r.ok) return;
+    const t = String((await r.json()).text ?? "").trim();
+    if (t.length >= 8) { v.ref_text = t; await db.from("voices").update({ ref_text: t }).eq("id", v.id); }
+    await saveExt(v, { ref_v: 2 });
+  } catch { /* namuna matnisiz ham ishlaydi */ }
+}
+
+const UZ_1 = ["nol", "bir", "ikki", "uch", "to'rt", "besh", "olti", "yetti", "sakkiz", "to'qqiz"];
+const UZ_10 = ["", "o'n", "yigirma", "o'ttiz", "qirq", "ellik", "oltmish", "yetmish", "sakson", "to'qson"];
+function uzUnder1000(n: number): string {
+  const out: string[] = [];
+  const h = Math.floor(n / 100), t = Math.floor((n % 100) / 10), u = n % 10;
+  if (h) out.push(h === 1 ? "yuz" : `${UZ_1[h]} yuz`);
+  if (t) out.push(UZ_10[t]);
+  if (u) out.push(UZ_1[u]);
+  return out.join(" ");
+}
+export function uzNumber(n: number): string {
+  if (!Number.isFinite(n) || n < 0 || n >= 1e12) return String(n);
+  if (n === 0) return "nol";
+  const parts: string[] = [];
+  for (const [v, w] of [[1e9, "milliard"], [1e6, "million"], [1e3, "ming"]] as [number, string][]) {
+    const k = Math.floor(n / v);
+    if (k) { parts.push(k === 1 && v === 1e3 ? "ming" : `${uzUnder1000(k)} ${w}`); n %= v; }
+  }
+  if (n) parts.push(uzUnder1000(n));
+  return parts.join(" ");
+}
+const uzOrdinal = (w: string) => /[aeiou]$/i.test(w) ? w + "nchi" : w + "inchi";
+const looksUz = (t: string) => !/[а-яё\u4e00-\u9fff]/i.test(t) && (t.match(/\b(the|is|are|and|this|that|of|you|with|for)\b/gi) ?? []).length < 2 && /[og]['‘ʻ’`]|sh|ch|\b(va|bu|ta|uchun|bilan|emas|yil|so'm|men|siz|nima)\b|(lar|ning|dagi|dan|da|ga)\b/i.test(t);
+
+/** O'zbekcha matnni TTS uchun tayyorlaydi: apostroflar, raqamlar so'z bilan, foiz, tartib sonlar, oxirgi tinish belgisi. */
+export function uzSpeakText(text: string): string {
+  let t = String(text ?? "").replace(/\s+/g, " ").trim();
+  if (!looksUz(t)) return t;
+  t = t.replace(/([OoGg])[‘ʻ’`´]/g, "$1'").replace(/[ʼ’](?=[a-z])/gi, "'");
+  t = t.replace(/(\d+)[.,](\d+)/g, (_, a, b) => `${uzNumber(+a)} butun ${uzNumber(+b)}`);
+  t = t.replace(/(\d+)\s?%/g, (_, a) => `${uzNumber(+a)} foiz`);
+  t = t.replace(/(\d+)-(yil|yili|sinf|kurs|kun|oy|asr|marta|bob|dars|o'rin|qavat|bosqich|son)/gi, (_, a, w) => `${uzOrdinal(uzNumber(+a))} ${w}`);
+  t = t.replace(/\d{1,12}/g, (a) => uzNumber(+a));
+  t = t.replace(/\b(kg|km|sm|mln|mlrd|kv\.?\s?m)\b\.?/gi, (w) => ({ kg: "kilogramm", km: "kilometr", sm: "santimetr", mln: "million", mlrd: "milliard" } as Record<string, string>)[w.toLowerCase().replace(".", "")] ?? "kvadrat metr");
+  t = t.replace(/\s*[—–]\s*/g, ", ").replace(/\s*\(\s*/g, ", ").replace(/\s*\)\s*/g, ", ").replace(/,\s*,/g, ",");
+  if (!/[.!?…]$/.test(t)) t += ".";
+  return t;
+}
+
 async function elevenClone(v: VoiceRow, text: string, speed: number): Promise<Audio> {
   const key = env("ELEVENLABS_API_KEY");
   if (!key) throw new Error("ElevenLabs ulanmagan");
@@ -178,7 +238,7 @@ async function elevenClone(v: VoiceRow, text: string, speed: number): Promise<Au
   for (const model of ["eleven_v3", "eleven_multilingual_v2"]) {
     const r = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${vid}?output_format=mp3_44100_128`, {
       method: "POST", signal: AbortSignal.timeout(60_000), headers: { "xi-api-key": key, "Content-Type": "application/json", accept: "audio/mpeg" },
-      body: JSON.stringify({ text, model_id: model, voice_settings: { stability: 0.5, similarity_boost: 0.85, speed: Math.min(1.2, Math.max(0.7, speed)) } }),
+      body: JSON.stringify({ text: uzSpeakText(text), model_id: model, voice_settings: { stability: 0.5, similarity_boost: 0.85, speed: Math.min(1.2, Math.max(0.7, speed)) } }),
     });
     if (r.ok) return { bytes: new Uint8Array(await r.arrayBuffer()), mime: "audio/mpeg", engine: "elevenlabs", model };
     last = `elevenlabs ${r.status}: ${(await r.text()).slice(0, 160)}`;
@@ -225,10 +285,11 @@ async function fishZeroShot(v: VoiceRow, text: string, speed: number): Promise<A
   const key = env("FISH_API_KEY")!;
   const audio = new Uint8Array(await (await refBlob(v.audio_url)).arrayBuffer());
   if (audio.length > 8 * 1024 * 1024) throw new Error("namuna juda katta");
-  const body = msgpack({ text, format: "mp3", mp3_bitrate: 128, references: [{ audio, text: String(v.ref_text ?? "") }], normalize: true, latency: "normal", prosody: { speed: Math.min(1.5, Math.max(0.7, speed)), volume: 0 } });
-  const r = await fetch("https://api.fish.audio/v1/tts", { method: "POST", signal: AbortSignal.timeout(90_000), headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/msgpack" }, body: body as unknown as BodyInit });
+  await ensureRef(v);
+  const body = msgpack({ text: uzSpeakText(text), format: "mp3", mp3_bitrate: 192, references: [{ audio, text: String(v.ref_text ?? "") }], normalize: true, latency: "normal", temperature: 0.75, top_p: 0.8, chunk_length: 200, condition_on_previous_chunks: true, prosody: { speed: Math.min(1.5, Math.max(0.7, speed)), volume: 0 } });
+  const r = await fetch("https://api.fish.audio/v1/tts", { method: "POST", signal: AbortSignal.timeout(90_000), headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/msgpack", model: "s3-pro" }, body: body as unknown as BodyInit });
   if (!r.ok) throw new Error(`fish zero-shot ${r.status}: ${(await r.text()).slice(0, 160)}`);
-  return { bytes: new Uint8Array(await r.arrayBuffer()), mime: "audio/mpeg", engine: "fish", model: "s3-zero-shot" };
+  return { bytes: new Uint8Array(await r.arrayBuffer()), mime: "audio/mpeg", engine: "fish", model: "s3-pro-zero-shot" };
 }
 
 async function fishClone(v: VoiceRow, text: string, speed: number): Promise<Audio> {
@@ -238,6 +299,7 @@ async function fishClone(v: VoiceRow, text: string, speed: number): Promise<Audi
   let mid = v.ext?.fish_model_id;
   if (!mid && (v.ext?.fish_zero_shot || isCool("fish:models"))) return await fishZeroShot(v, text, speed);
   if (!mid) {
+    await ensureRef(v);
     const blob = await refBlob(v.audio_url);
     const fd = new FormData();
     fd.append("type", "tts"); fd.append("train_mode", "fast"); fd.append("visibility", "private");
@@ -261,11 +323,11 @@ export async function fishTts(text: string, referenceId?: string, speed = 1, for
   if (!key) throw new Error("Fish Audio ulanmagan");
   const r = await fetch("https://api.fish.audio/v1/tts", {
     method: "POST", signal: AbortSignal.timeout(60_000),
-    headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ text, format, ...(format === "wav" ? { sample_rate: 24000 } : { mp3_bitrate: 128 }), ...(referenceId ? { reference_id: referenceId } : {}), prosody: { speed: Math.min(1.5, Math.max(0.7, speed)) } }),
+    headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json", model: "s3-pro" },
+    body: JSON.stringify({ text: uzSpeakText(text), format, latency: "normal", temperature: 0.75, top_p: 0.8, chunk_length: 200, ...(format === "wav" ? { sample_rate: 24000 } : { mp3_bitrate: 192 }), ...(referenceId ? { reference_id: referenceId } : {}), prosody: { speed: Math.min(1.5, Math.max(0.7, speed)) } }),
   });
   if (!r.ok) throw new Error(`fish ${r.status}: ${(await r.text()).slice(0, 160)}`);
-  return { bytes: new Uint8Array(await r.arrayBuffer()), mime: format === "wav" ? "audio/wav" : "audio/mpeg", engine: "fish", model: "s1" };
+  return { bytes: new Uint8Array(await r.arrayBuffer()), mime: format === "wav" ? "audio/wav" : "audio/mpeg", engine: "fish", model: "s3-pro" };
 }
 
 /** Qwen3-TTS (ochiq kod) — Colab GPU serverimizdagi /tts_clone orqali. Qo'llab-quvvatlaydigan tillar: zh, en, ja, ko, de, fr, ru, pt, es, it. */
