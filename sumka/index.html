@@ -279,13 +279,9 @@ td img{width:52px;height:52px;object-fit:cover;border-radius:10px;background:#ff
 <script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;const h=c.closest('table').rows[0];c.dataset.l=h&&h.cells[i]?h.cells[i].textContent:''}}).observe(document,{childList:true,subtree:true})</script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.js"></script>
 <script>
-/* ================== TELEGRAM BOT SOZLAMASI ==================
-   1) @BotFather'dan olgan bot tokeningizni BOT_TOKEN ga yozing.
-   2) Botingizga /start yozing, keyin admin panel → Sozlamalar →
-      "Chat ID topish" tugmasini bosing va chiqqan raqamni ADMIN_ID ga yozing.
-   Bir nechta admin bo'lsa: "111111111,222222222" (vergul bilan).            */
-const BOT_TOKEN = "9031848548:AAFFkVzm4H8SpCjEQQo1aksbMuCT-RJ6L3w";
-const ADMIN_ID  = "6667031132";
+/* Telegram bot endi serverda (Supabase "order-notify" va "tg-webhook" funksiyalari).
+   Bot tokeni bu faylda YO'Q. Adminlar botga /start bosib, parolni yozib qo'shiladi. */
+const ADMIN_PAGE = false;   /* sumka-admin/ nusxasida true */
 /* Supabase baza (mahsulotlar, rasmlar, buyurtmalar hamma uchun shu yerda) */
 const SB_URL = "https://tejnilxtzkekfieqsvgx.supabase.co";
 const SB_KEY = "sb_publishable_vs9c1CGxQwe9NObreG8WTg_ezlzwUzH";
@@ -341,7 +337,7 @@ async function sync(){if(!sb)return;try{
   if(p.error||s.error)throw p.error||s.error;const st=s.data;
   D.products=p.data.map(fromRow);D.settings={...D.settings,name:st.name,tag:st.tag,telegram:st.telegram,phone:st.phone,saleEnd:Date.parse(st.sale_end),cats:st.cats||[],pickup:st.pickup_addr,feeT:st.fee_tashkent,feeR:st.fee_region,perKm:st.fee_per_km,oLat:+st.origin_lat,oLng:+st.origin_lng};
   save(KCACHE,{products:D.products,settings:D.settings});rerender()}catch(e){console.warn('sync',e)}}
-function rerender(){if(location.hash==='#admin'){if(!edit)renderAdmin()}else if(!stack.length)({home:renderHome,search:renderSearch,cats:renderCats,cart:renderCart,prof:renderProf})[tabNow]();updBadge()}
+function rerender(){if(ADMIN_PAGE){if(!edit)renderAdmin()}else if(!stack.length)({home:renderHome,search:renderSearch,cats:renderCats,cart:renderCart,prof:renderProf})[tabNow]();updBadge()}
 let tabNow='home',hCat='Hammasi',sCat='',query='',slide=0,autoI;
 const persist=()=>save(KMY,D.orders);
 const onSale=p=>p.weekly&&p.discount>0&&Date.now()<D.settings.saleEnd;
@@ -354,10 +350,8 @@ const open=id=>$('#'+id).classList.remove('hidden'),close=id=>$('#'+id).classLis
 function ask(msg,yes){$('#dBody').innerHTML=`<p style="margin:0 0 18px;font-weight:600">${esc(msg)}</p><div style="display:flex;gap:10px;justify-content:flex-end"><button class="btn alt" id="dNo">Yo'q</button><button class="btn hot" id="dYes">Ha</button></div>`;open('dOv');$('#dNo').onclick=()=>close('dOv');$('#dYes').onclick=()=>{close('dOv');yes()}}
 const BACK='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m15 5-7 7 7 7"/></svg>';
 
-const botOn=()=>!!(BOT_TOKEN.trim()&&ADMIN_ID.trim());
-async function tgSend(text){const ids=ADMIN_ID.split(',').map(x=>x.trim()).filter(Boolean);let ok=0;
-  for(const id of ids){try{const r=await fetch(`https://api.telegram.org/bot${BOT_TOKEN.trim()}/sendMessage`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({chat_id:id,text,parse_mode:'HTML',disable_web_page_preview:true})});const j=await r.json();if(j.ok)ok++}catch(e){}}
-  return ok>0}
+const botOn=()=>!!sb;
+async function notifyFn(body){try{const s=(await sb.auth.getSession()).data.session;const r=await fetch(SB_URL+'/functions/v1/order-notify',{method:'POST',headers:{'Content-Type':'application/json',apikey:SB_KEY,Authorization:'Bearer '+(s?s.access_token:SB_KEY)},body:JSON.stringify(body)});return await r.json()}catch(e){return {ok:false}}}
 const he=v=>String(v??'').replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
 function orderHtml(o){const tel=o.phone.replace(/[^\d+]/g,'');
   return `🛍 <b>Yangi buyurtma ${he(o.id)}</b>\n${he(new Date(o.date).toLocaleString('ru-RU'))}\n\n`+
@@ -366,25 +360,6 @@ function orderHtml(o){const tel=o.phone.replace(/[^\d+]/g,'');
 
 /* Buyurtmani rasmlari bilan botga yuborish */
 function toJpeg(src){return new Promise(res=>{const im=new Image();im.crossOrigin='anonymous';im.onload=()=>{try{const M=900,k=Math.min(1,M/Math.max(im.naturalWidth||400,im.naturalHeight||400));const c=document.createElement('canvas');c.width=Math.round((im.naturalWidth||400)*k);c.height=Math.round((im.naturalHeight||400)*k);const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);x.drawImage(im,0,0,c.width,c.height);c.toBlob(b=>res(b),'image/jpeg',.85)}catch(e){res(null)}};im.onerror=()=>res(null);im.src=src})}
-async function tgOrder(o){
-  const ids=ADMIN_ID.split(',').map(x=>x.trim()).filter(Boolean),api=`https://api.telegram.org/bot${BOT_TOKEN.trim()}/`;
-  const post=(m,body)=>fetch(api+m,body instanceof FormData?{method:'POST',body}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}).then(r=>r.json()).catch(()=>({ok:false}));
-  /* har mahsulotning asosiy rasmi: internetdagi havola bo'lsa to'g'ridan-to'g'ri, bo'lmasa faylga aylantiriladi */
-  const ph=[];for(const it of o.items.slice(0,10)){const p=prod(it.pid);if(!p)continue;const src=img0(p);
-    if(/^https?:/.test(src))ph.push({it,url:src});else{const b=await toJpeg(src);if(b)ph.push({it,blob:b})}}
-  const cap=x=>`${x.it.name} × ${x.it.qty} — ${fmt(x.it.price*x.it.qty)}`;
-  const text=orderHtml(o);let ok=0;
-  for(const id of ids){
-    if(ph.length===1&&text.length<1000){const x=ph[0];let j;
-      if(x.url)j=await post('sendPhoto',{chat_id:id,photo:x.url,caption:text,parse_mode:'HTML'});
-      else{const f=new FormData();f.append('chat_id',id);f.append('photo',x.blob,'sumka.jpg');f.append('caption',text);f.append('parse_mode','HTML');j=await post('sendPhoto',f)}
-      if(j.ok)ok++;else{const k=await post('sendMessage',{chat_id:id,text,parse_mode:'HTML'});if(k.ok)ok++}}
-    else{
-      if(ph.length){const f=new FormData();f.append('chat_id',id);f.append('media',JSON.stringify(ph.map((x,i)=>({type:'photo',media:x.url||('attach://p'+i),caption:cap(x)}))));ph.forEach((x,i)=>{if(x.blob)f.append('p'+i,x.blob,'p'+i+'.jpg')});await post('sendMediaGroup',f)}
-      const k=await post('sendMessage',{chat_id:id,text,parse_mode:'HTML'});if(k.ok)ok++}
-    if(o.delivery&&o.delivery.lat!=null)await post('sendLocation',{chat_id:id,latitude:o.delivery.lat,longitude:o.delivery.lng})}
-  return ok>0}
-
 /* ===== OYNALAR ===== */
 const stack=[];
 function win(title,body,barHtml,mount){
@@ -545,8 +520,9 @@ function winCheckout(){const l=items();if(!l.length)return;const dv={type:'deliv
       U={name:$w('#oN').value.trim(),phone:$w('#oP').value.trim(),address:pick?U.address:addr};save(KU,U);
       const fee=delivFee(dv)||0;const delivery={type:dv.type,method:delivName(dv),region:pick?'':dv.region,fee,lat:dv.lat,lng:dv.lng,km:(dv.lat!=null&&!pick)?kmTo(dv):null};
       const o={id:'B'+Date.now().toString(36).toUpperCase().slice(-5)+Math.random().toString(36).slice(2,4).toUpperCase(),items:items().map(c=>({pid:c.id,name:c.p.name,qty:c.qty,price:final(c.p)})),total:total()+fee,name:U.name,phone:U.phone,address:addr,delivery,note:$w('#oC').value.trim(),date:Date.now(),status:'Yangi'};
-      const sent=botOn()&&await tgOrder(o);o.sent=!!sent;
-      if(sb){const {error}=await sb.from('orders').insert({id:o.id,items:o.items,total:Math.round(o.total),name:o.name,phone:o.phone,address:o.address,note:o.note,sent:o.sent,delivery});if(error)console.warn('order',error)}
+      o.sent=false;
+      if(sb){const {error}=await sb.from('orders').insert({id:o.id,items:o.items,total:Math.round(o.total),name:o.name,phone:o.phone,address:o.address,note:o.note,sent:false,delivery});
+        if(error)console.warn('order',error);else{const res=await notifyFn({id:o.id});o.sent=!!(res&&res.ok)}}
       D.orders.unshift(o);persist();cart=[];save(KC,cart);updBadge();renderCart();
       closeAll();setTimeout(()=>winDone(o),RED?0:360)}})}
 function winDone(o){
@@ -565,7 +541,7 @@ function renderProf(){const s=D.settings,my=D.orders;
   $('#profBody').innerHTML=`<div class="pf"><div class="av">${esc((U.name||'M')[0].toUpperCase())}</div><div><b style="font-size:18px">${esc(U.name||'Mehmon')}</b><br><span class="note">${esc(U.phone||'Telefon kiritilmagan')}</span></div></div>
   <div class="menu"><button data-pw="edit">Ma'lumotlarim <i>›</i></button><button data-pw="orders">Buyurtmalarim <i>${my.length} ›</i></button><button data-pw="about">Biz haqimizda <i>›</i></button>
   ${s.telegram?`<a href="https://t.me/${esc(encodeURIComponent(s.telegram))}" target="_blank" rel="noopener">Telegram: @${esc(s.telegram)} <i>›</i></a>`:''}${s.phone?`<a href="tel:${esc(s.phone.replace(/[^\d+]/g,''))}">Telefon: ${esc(s.phone)} <i>›</i></a>`:''}</div>
-  <div class="menu"><button data-pw="admin">Admin panel <i>›</i></button></div>`}
+`}
 $('#profBody').onclick=e=>{const b=e.target.closest('[data-pw]');if(!b)return;const k=b.dataset.pw;
   if(k==='admin'){location.hash='admin';return}
   if(k==='edit')win("Ma'lumotlarim",`<form id="uF" class="pad" style="display:grid;gap:12px"><label class="f">Ism<input id="uN" value="${esc(U.name)}" autocomplete="name"></label><label class="f">Telefon<input id="uP" type="tel" value="${esc(U.phone)}" autocomplete="tel" placeholder="+998 …"></label><label class="f">Manzil<input id="uA" value="${esc(U.address)}" autocomplete="street-address"></label><p class="note" style="margin:0">Buyurtma berishda avtomatik to'ldiriladi.</p></form>`,`<button class="btn w" form="uF">Saqlash</button>`,
@@ -588,8 +564,8 @@ function setTab(t){document.body.classList.remove('hdhide');if(!document.getElem
 let tab='prod',edit=null,aOrders=[],adminOk=false,SRC={};
 async function loadSrc(){if(!sb)return;const {data}=await sb.from('product_sources').select('*');SRC={};(data||[]).forEach(s=>SRC[s.product_id]=s)}
 const srcHtml=id=>{const s=SRC[id];return s?`<br><a class="note" href="${esc(s.url)}" target="_blank" rel="noopener">AliExpress ↗</a> <span class="note">tannarx ~${fmt(s.cost_uzs||0)}</span>`:''};
-function route(){const a=location.hash==='#admin';$('#app').classList.toggle('hidden',a);$('#admin').classList.toggle('hidden',!a);closeAll();if(a)renderAdmin();else setTab(tabNow);window.scrollTo(0,0)}
-$('#toShop').onclick=()=>{location.hash=''};
+function route(){const a=ADMIN_PAGE;$('#app').classList.toggle('hidden',a);$('#admin').classList.toggle('hidden',!a);closeAll();if(a)renderAdmin();else setTab(tabNow);window.scrollTo(0,0)}
+$('#toShop').onclick=()=>{location.href='../sumka/'};
 window.addEventListener('hashchange',route);
 const authMsg=m=>/Invalid login/i.test(m)?"Email yoki parol noto'g'ri":/not confirmed/i.test(m)?"Avval emailingizga kelgan tasdiqlash xatini oching":/already registered/i.test(m)?"Bu email ro'yxatdan o'tgan — Kirish tugmasini bosing":/at least/i.test(m)?"Parol kamida 6 belgi bo'lsin":m;
 async function checkAdmin(){adminOk=false;if(!sb||!session)return;const {data}=await sb.rpc('is_admin');adminOk=!!data}
@@ -668,12 +644,18 @@ async function renderAdmin(){
     <hr style="border:0;border-top:1px solid var(--line);margin:24px 0"><h3 style="font-size:22px;margin-bottom:8px">Admin parolini o'zgartirish</h3>
     <form id="pwF" class="frm"><label class="f">Yangi parol<input id="nPw" type="password" autocomplete="new-password" minlength="4" required></label><div class="f">&nbsp;<button class="btn alt">Parolni yangilash</button></div></form>
     <hr style="border:0;border-top:1px solid var(--line);margin:24px 0"><h3 style="font-size:22px;margin-bottom:8px">Telegram bot</h3>
-    <p style="margin:0 0 10px">Holat: ${botOn()?'<b style="color:var(--ok)">Ulangan ✓</b> — buyurtmalar rasmlari bilan botga keladi':'<b style="color:var(--hot)">Ulanmagan</b>'}</p>
-    <div style="display:flex;gap:10px;flex-wrap:wrap"><button class="btn alt" id="tgTest" ${botOn()?'':'disabled style="opacity:.5"'}>Sinov xabari yuborish</button></div><div id="tgOut" class="note" style="margin-top:10px"></div>`;
+    <p style="margin:0 0 10px">Yangi admin qo'shish: u <b>@te_s_es_bot</b> ga kirib <b>/start</b> bosadi va pastdagi <b>bot parolini</b> yozadi — shundan keyin hamma buyurtmalar unga ham keladi. ID kerak emas.</p>
+    <div id="botAdm" class="note">Yuklanmoqda…</div>
+    <form id="bpF" class="frm" style="margin-top:12px"><label class="f">Bot paroli (adminlar botga kirishda yozadi)<input id="bPw" type="text" minlength="4" required placeholder="yangi parol"></label><div class="f">&nbsp;<button class="btn alt">Bot parolini yangilash</button></div></form>
+    <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:12px"><button class="btn alt" id="tgTest">Hamma adminlarga sinov xabari</button></div><div id="tgOut" class="note" style="margin-top:10px"></div>`;
+    const loadBA=async()=>{const {data,error}=await sb.from('bot_admins').select('*').order('created_at');const el=$('#botAdm');if(error){el.textContent='Xato: '+error.message;return}
+      el.innerHTML=data.length?`<table class="stack"><thead><tr><th>Admin</th><th>Holat</th><th>Qo'shilgan</th><th></th></tr></thead><tbody>${data.map(a=>`<tr><td><b>${esc(a.name||'—')}</b>${a.username?'<br>@'+esc(a.username):''}</td><td>${a.active?'<b style="color:var(--ok)">Buyurtmalar keladi ✓</b>':a.tries>=5?'<b style="color:var(--hot)">Bloklangan</b>':a.awaiting?'Parol kutilmoqda':"To'xtatgan"}</td><td>${esc(new Date(a.created_at).toLocaleDateString('ru-RU'))}</td><td><button class="btn alt" style="min-height:40px" data-ba="${esc(a.chat_id)}">O'chirish</button></td></tr>`).join('')}</tbody></table>`:"Hali admin yo'q."};
+    loadBA();$('#botAdm').onclick=e=>{const id=e.target.dataset.ba;if(!id)return;ask("Bu admin botdan o'chirilsinmi? Unga buyurtmalar kelmaydi.",async()=>{const {error}=await sb.from('bot_admins').delete().eq('chat_id',id);toast(error?'Xato: '+error.message:"O'chirildi");loadBA()})};
+    $('#bpF').onsubmit=async e=>{e.preventDefault();const {error}=await sb.rpc('set_bot_pass',{p:$('#bPw').value.trim()});toast(error?'Xato: '+error.message:'Bot paroli yangilandi');if(!error)$('#bPw').value=''};
     $('#setF').onsubmit=async e=>{e.preventDefault();const row={name:$('#sN').value.trim()||s.name,tag:$('#sT').value.trim(),telegram:$('#sTg').value.trim().replace(/^@/,''),phone:$('#sPh').value.trim(),cats:$('#sC').value.split(',').map(x=>x.trim()).filter(Boolean),pickup_addr:$('#sPk').value.trim(),fee_tashkent:Math.max(0,Math.round(+$('#sFT').value||0)),fee_region:Math.max(0,Math.round(+$('#sFR').value||0)),fee_per_km:Math.max(0,Math.round(+$('#sKm').value||0))};const og=$('#sOr').value.split(',').map(x=>parseFloat(x));if(og.length===2&&og.every(x=>isFinite(x))){row.origin_lat=og[0];row.origin_lng=og[1]}
       const {error}=await sb.from('settings').update(row).eq('id',1);if(error)return toast('Xato: '+error.message);Object.assign(D.settings,row,{pickup:row.pickup_addr,feeT:row.fee_tashkent,feeR:row.fee_region,perKm:row.fee_per_km,oLat:row.origin_lat??D.settings.oLat,oLng:row.origin_lng??D.settings.oLng});save(KCACHE,{products:D.products,settings:D.settings});toast('Saqlandi — hammaga ko\'rinadi')};
     $('#pwF').onsubmit=async e=>{e.preventDefault();const {error}=await sb.auth.updateUser({password:PW($('#nPw').value)});toast(error?authMsg(error.message):'Parol yangilandi');if(!error)$('#nPw').value=''};
-    $('#tgTest').onclick=async()=>{$('#tgOut').textContent='Yuborilmoqda…';const ok=await tgSend(`✅ <b>${he(s.name)}</b> sayti botga ulangan. Buyurtmalar shu yerga keladi.`);$('#tgOut').innerHTML=ok?'<b style="color:var(--ok)">Yuborildi ✓</b>':'Yuborilmadi. Botga /start yozganingizni tekshiring.'};
+    $('#tgTest').onclick=async()=>{$('#tgOut').textContent='Yuborilmoqda…';const r=await notifyFn({test:true});$('#tgOut').innerHTML=r&&r.ok?`<b style="color:var(--ok)">Yuborildi ✓</b> (${r.sent} ta adminga)`:'Yuborilmadi. Adminlar botga /start bosib, parolni yozganini tekshiring.'};
   }
 }
 function renderForm(){
@@ -716,11 +698,11 @@ document.addEventListener('keydown',e=>{if(e.key==='Escape'){if(!$('#dOv').class
 updBadge();route();tick();setInterval(tick,1000);
 /* pastga aylantirganda tepadagi nom yashirinadi, tepaga aylantirganda qaytadi */
 {let ly=0;addEventListener('scroll',()=>{const y=scrollY;if(Math.abs(y-ly)<6)return;document.body.classList.toggle('hdhide',y>ly&&y>70);ly=y},{passive:true})}
-if(sb){sync();sb.auth.getSession().then(async({data})=>{session=data.session;await checkAdmin();if(location.hash==='#admin')renderAdmin()});
+if(sb){sync();sb.auth.getSession().then(async({data})=>{session=data.session;await checkAdmin();if(ADMIN_PAGE)renderAdmin()});
   sb.auth.onAuthStateChange((_e,s)=>{session=s});document.addEventListener('visibilitychange',()=>{if(!document.hidden)sync()})}
 /* kirish */
 (()=>{const it=$('#intro');let seen=false;try{seen=sessionStorage.getItem('afeks_intro')==='1';sessionStorage.setItem('afeks_intro','1')}catch(e){}
-if(seen||RED||location.hash==='#admin'){it.remove();return}
+if(seen||RED||ADMIN_PAGE){it.remove();return}
 $('#inName').innerHTML=[...D.settings.name].map((c,i)=>`<span style="animation-delay:${.3+i*.03}s">${c===' '?'&nbsp;':esc(c)}</span>`).join('');$('#inSub').textContent=D.settings.tag;
 const end=()=>{it.classList.add('go');setTimeout(()=>it.remove(),700)};it.onclick=end;setTimeout(end,1700)})();
 }
