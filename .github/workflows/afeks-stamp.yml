@@ -1,0 +1,22 @@
+# AFEKS Design: assets o'zgarsa, fayl versiyalarini (import map + version.json) avtomatik yangilaydi.
+name: AFEKS versiya belgisi
+on:
+  push:
+    branches: [main]
+    paths: ["afeks-design/assets/**", "afeks-design/index.html", "afeks-design/tools/stamp.py"]
+permissions:
+  contents: write
+concurrency: { group: afeks-stamp, cancel-in-progress: false }
+jobs:
+  stamp:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 afeks-design/tools/stamp.py
+      - name: O'zgargan bo'lsa commit
+        run: |
+          if git diff --quiet; then echo "versiya o'zgarmagan"; exit 0; fi
+          git config user.name "afeks-bot"
+          git config user.email "afeks-bot@users.noreply.github.com"
+          git commit -am "Versiya belgisi yangilandi [skip ci]"
+          git pull --rebase origin main && git push origin main

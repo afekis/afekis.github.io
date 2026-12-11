@@ -1,5 +1,5 @@
 // AFEKS Design — kirish nuqtasi
-import { sb, state, route, render, go, configured, loadProfile, loadAppSettings, applyTheme, $, toast } from "./core.js";
+import { sb, state, route, render, go, configured, loadProfile, loadAppSettings, applyTheme, $, toast, h } from "./core.js";
 import { loadChats, toggleSide } from "./shell.js";
 import { landing, login, setupNeeded, legal } from "./landing.js";
 import { chatView } from "./chat.js";
@@ -87,6 +87,27 @@ document.addEventListener("keydown", (e) => {
   else if (e.key === ",") { e.preventDefault(); go("/settings"); }
 });
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", applyTheme);
+
+// Yangi versiya tekshiruvi: GitHub Pages fayllarni 10 daqiqagacha keshlaydi — eski kod ishlab qolmasin
+async function checkVersion(atBoot = false) {
+  try {
+    const r = await fetch(`./assets/version.json?t=${Date.now()}`, { cache: "no-store" });
+    const { v } = await r.json();
+    if (!v || !window.AFEKS_VERSION || v === window.AFEKS_VERSION) return;
+    const reload = () => { const u = new URL(location.href); u.searchParams.set("v", v); location.replace(u.toString()); };
+    if (atBoot) {
+      if (sessionStorage.getItem("afeks-reloaded-" + v)) return;   // cheksiz qayta yuklanishdan himoya
+      sessionStorage.setItem("afeks-reloaded-" + v, "1");
+      return reload();
+    }
+    if (document.querySelector(".update-bar")) return;
+    document.body.append(h("div", { class: "update-bar", role: "status" }, h("span", {}, "AFEKS yangilandi."),
+      h("button", { class: "btn primary sm", type: "button", onclick: reload }, "Yangilash")));
+  } catch { /* tarmoq xatosi — keyingi safar */ }
+}
+checkVersion(true);
+setInterval(() => checkVersion(false), 5 * 60_000);
+addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") checkVersion(false); });
 
 boot().catch((e) => { console.error(e); toast("Yuklashda xato: " + e.message, "bad"); });
 
