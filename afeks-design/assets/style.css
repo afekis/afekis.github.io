@@ -945,3 +945,15 @@ h2:hover>.sec-redo,.sec-redo:focus-visible{opacity:1}
 @media (max-width:900px){.vs-grid,.vs-clone{grid-template-columns:1fr}.vs-side{position:static}}
 .spinner.sm{width:16px;height:16px;border-width:2px;display:inline-block;vertical-align:middle}
 .gs-src{position:absolute;right:46px;bottom:10px;font-size:10px;line-height:1.2;color:#fff;background:#0009;padding:3px 7px;border-radius:6px;z-index:3;opacity:.85}.gs-src a{color:#fff;margin-left:3px;text-decoration:none;font-weight:700}.gs-src a:hover{text-decoration:underline}
+
+/* Study — jarayon kartasi va keyingi qadam */
+.study-progress{display:flex;flex-direction:column;gap:12px;padding:18px 20px;margin:12px 0;border:1.5px solid var(--accent);border-radius:16px;background:var(--accent-soft)}
+.sp-time{font-variant-numeric:tabular-nums;font-weight:700;color:var(--accent)}
+.sp-steps{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
+.sp-steps li{display:flex;align-items:center;gap:10px;color:var(--muted);font-size:15px}
+.sp-steps li.on{color:var(--ink);font-weight:600}.sp-steps li.done{color:var(--ink)}
+.sp-dot{display:grid;place-items:center;width:24px;height:24px;flex:none;border-radius:50%;border:1.5px solid var(--line);font-size:12px;font-weight:700;background:var(--bg)}
+.sp-steps li.done .sp-dot{background:var(--accent);border-color:var(--accent);color:#fff}
+.sp-steps li.on .sp-dot{border-color:var(--accent)}
+.study-next{display:flex;align-items:center;gap:14px;flex-wrap:wrap;padding:14px 16px;margin:8px 0 4px;border:1px dashed var(--accent);border-radius:14px;background:var(--bg)}
+.stage.locked{opacity:.6;cursor:pointer}.stage.locked:hover{opacity:.9}
