@@ -3,7 +3,7 @@ import { h, icon, state, sb, toast, api, ago, VOICES, Recorder, saveSettings } f
 import { shell } from "./shell.js";
 
 const MAX = 2500;
-const STYLES = [["tabiiy", "Tabiiy"], ["xotirjam", "Xotirjam"], ["quvnoq", "Quvnoq"], ["jiddiy", "Jiddiy (diktor)"], ["hikoya", "Hikoyachi"], ["sekin", "Sekin va aniq"]];
+const STYLES = [["tabiiy", "✨ AI hissiyot (avto)"], ["xotirjam", "Xotirjam"], ["quvnoq", "Quvnoq"], ["jiddiy", "Jiddiy (diktor)"], ["hikoya", "Hikoyachi"], ["sekin", "Sekin va aniq"]];
 const SCRIPT = "Salom! Bugun kun juda yaxshi o‘tyapti. Ertalab do‘stim bilan choy ichdik, keyin ishga keldim. Rostini aytsam, yangi loyiha meni juda qiziqtiryapti — natijasini ko‘rishga shoshilyapman. Sizchi, bugun nima rejalaringiz bor? Kechqurun vaqtingiz bo‘lsa, albatta qo‘ng‘iroq qiling!";
 const TABS = [["tts", "Matndan nutq", "wave"], ["clone", "Ovoz klonlash", "mic"], ["voices", "Mening ovozlarim", "speaker"], ["history", "Tarix", "refresh"]];
 const cloneReady = () => !!(state.appSettings.clone_cloud || String(state.appSettings.voicestudio_url ?? "").trim() || String(state.appSettings.clone_url ?? "").trim());
@@ -74,7 +74,7 @@ function ttsTab(body, voices) {
       out),
     h("aside", { class: "vs-side" },
       h("h3", {}, "Ovoz"), voiceList,
-      h("h3", {}, "Uslub"), h("small", { class: "muted" }, "Tayyor ovozlar uchun"), styleSeg,
+      h("h3", {}, "Uslub"), h("small", { class: "muted" }, "AI hissiyot: matn mazmuniga qarab quvonch, hayrat, jiddiylik va pauzalarni o‘zi qo‘yadi (klon ovozda ham)."), styleSeg,
       h("h3", {}, "Tezlik ", spVal), speed,
       h("a", { class: "btn ghost", href: "#/voice/clone", style: { marginTop: "6px" } }, icon("plus"), "O‘z ovozimni qo‘shish"))));
   loadRecent(out);

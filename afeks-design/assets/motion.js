@@ -38,6 +38,97 @@ export async function synthAll(ac, texts, voice, onStep = () => {}) {
   return { bufs: out, missed, stopped: stop, reason };
 }
 
+/** Diktor yo'lagini bitta stereo 48 kHz buferga yig'adi: kompressor + baland va bir xil ovoz (≈ −16 LUFS), cho'qqilar yumshoq cheklanadi. */
+export async function mixNarration(bufs, at, total, SR = 48000, rates = null) {
+  const off = new OfflineAudioContext(2, Math.ceil((total + 0.2) * SR), SR);
+  const comp = off.createDynamicsCompressor();
+  comp.threshold.value = -24; comp.knee.value = 10; comp.ratio.value = 3.5; comp.attack.value = 0.004; comp.release.value = 0.22;
+  const hp = off.createBiquadFilter(); hp.type = "highpass"; hp.frequency.value = 70; // past g'uvillashni olib tashlaydi
+  const pres = off.createBiquadFilter(); pres.type = "peaking"; pres.frequency.value = 3200; pres.Q.value = 0.9; pres.gain.value = 2.5; // nutq tiniqligi
+  hp.connect(pres); pres.connect(comp); comp.connect(off.destination);
+  bufs.forEach((b, i) => {
+    if (!b) return;
+    // har bir sahna ovozi alohida tekislanadi — biri baland, biri past bo'lmasin
+    let sum = 0, n = 0; const d = b.getChannelData(0);
+    for (let k = 0; k < d.length; k += 4) { const x = d[k]; if (Math.abs(x) > 0.01) { sum += x * x; n++; } }
+    const rms = n ? Math.sqrt(sum / n) : 0.1;
+    const g = off.createGain(); g.gain.value = Math.min(6, 0.16 / Math.max(rms, 0.005));
+    const src = off.createBufferSource(); src.buffer = b; if (rates?.[i]) src.playbackRate.value = rates[i]; src.connect(g); g.connect(hp); src.start(Math.max(0, at[i]));
+  });
+  const out = await off.startRendering();
+  // yakuniy balandlik: nutqli qismlar RMS ≈ 0.17 (−15.4 dBFS), cho'qqi ≤ −1 dBFS (yumshoq limiter)
+  let sum = 0, n = 0;
+  for (let c = 0; c < out.numberOfChannels; c++) { const d = out.getChannelData(c); for (let k = 0; k < d.length; k += 3) { const x = d[k]; if (Math.abs(x) > 0.01) { sum += x * x; n++; } } }
+  const gain = n ? Math.min(8, 0.17 / Math.sqrt(sum / n)) : 1;
+  const ceil = 0.89, knee = 0.7;
+  for (let c = 0; c < out.numberOfChannels; c++) {
+    const d = out.getChannelData(c);
+    for (let k = 0; k < d.length; k++) {
+      let y = d[k] * gain; const a = Math.abs(y);
+      if (a > knee) y = Math.sign(y) * (knee + (ceil - knee) * Math.tanh((a - knee) / (ceil - knee)));
+      d[k] = y;
+    }
+  }
+  return out;
+}
+
+const yieldNow = () => new Promise((r) => { const c = new MessageChannel(); c.port1.onmessage = () => r(); c.port2.postMessage(0); });
+
+/** Kadrma-kadr kodlash: VideoEncoder (H.264) + AudioEncoder (AAC/Opus) → MP4. Real vaqtga bog'liq emas. */
+export async function encodeOffline({ canvas, W, H, total, drawAt, mix, onProgress, fps = 30 }) {
+  if (typeof VideoEncoder === "undefined" || typeof VideoFrame === "undefined") throw new Error("WebCodecs yo'q");
+  const { Muxer, ArrayBufferTarget } = await import("./vendor/mp4-muxer.js");
+  let vcfg = null;
+  for (const codec of ["avc1.640028", "avc1.4d0028", "avc1.42002a", "avc1.42001f"]) {
+    const c = { codec, width: W, height: H, bitrate: 7_000_000, framerate: fps, avc: { format: "avc" } };
+    try { if ((await VideoEncoder.isConfigSupported(c)).supported) { vcfg = c; break; } } catch {}
+  }
+  if (!vcfg) throw new Error("H.264 kodlovchi yo'q");
+  const SR = mix?.sampleRate ?? 48000;
+  let acfg = null, acodec = null;
+  if (mix && typeof AudioEncoder !== "undefined") {
+    for (const [codec, mc] of [["mp4a.40.2", "aac"], ["opus", "opus"]]) {
+      const c = { codec, sampleRate: SR, numberOfChannels: 2, bitrate: 160_000 };
+      try { if ((await AudioEncoder.isConfigSupported(c)).supported) { acfg = c; acodec = mc; break; } } catch {}
+    }
+    if (!acfg) throw new Error("audio kodlovchi yo'q");
+  }
+  const target = new ArrayBufferTarget();
+  const muxer = new Muxer({ target, fastStart: "in-memory", firstTimestampBehavior: "offset",
+    video: { codec: "avc", width: W, height: H, frameRate: fps },
+    ...(acfg ? { audio: { codec: acodec, numberOfChannels: 2, sampleRate: SR } } : {}) });
+  let err = null;
+  const ve = new VideoEncoder({ output: (ch, meta) => muxer.addVideoChunk(ch, meta), error: (e) => (err = e) });
+  ve.configure(vcfg);
+  let ae = null;
+  if (acfg) {
+    ae = new AudioEncoder({ output: (ch, meta) => muxer.addAudioChunk(ch, meta), error: (e) => (err = e) });
+    ae.configure(acfg);
+    const frames = Math.min(mix.length, Math.ceil(total * SR)), step = 4800;
+    const L = mix.getChannelData(0), R = mix.numberOfChannels > 1 ? mix.getChannelData(1) : L;
+    for (let o = 0; o < frames; o += step) {
+      const n = Math.min(step, frames - o), data = new Float32Array(n * 2);
+      data.set(L.subarray(o, o + n), 0); data.set(R.subarray(o, o + n), n);
+      const ad = new AudioData({ format: "f32-planar", sampleRate: SR, numberOfFrames: n, numberOfChannels: 2, timestamp: Math.round((o / SR) * 1e6), data });
+      ae.encode(ad); ad.close();
+      if (err) throw err;
+    }
+  }
+  const N = Math.round(total * fps), dur = Math.round(1e6 / fps);
+  for (let f = 0; f < N; f++) {
+    drawAt(f / fps);
+    const vf = new VideoFrame(canvas, { timestamp: Math.round((f * 1e6) / fps), duration: dur });
+    ve.encode(vf, { keyFrame: f % (fps * 2) === 0 }); vf.close();
+    if (err) throw err;
+    while (ve.encodeQueueSize > 6) await new Promise((r) => setTimeout(r, 4));
+    if (f % 10 === 0) { onProgress(0.35 + 0.63 * (f / N), `Render: ${Math.round(f / fps)}/${Math.round(total)} s`); await yieldNow(); }
+  }
+  await ve.flush(); if (ae) await ae.flush();
+  if (err) throw err;
+  muxer.finalize();
+  return { blob: new Blob([target.buffer], { type: "video/mp4" }), ext: "mp4" };
+}
+
 function wrapText(ctx, text, maxW) {
   const words = String(text ?? "").split(/\s+/).filter(Boolean);
   const lines = [];
@@ -62,30 +153,33 @@ export async function renderMotion({ scenes, theme = {}, aspect = "16:9", withVo
   const portrait = H > W;
   const bg = theme.bg ?? "#0B0F0D", fg = theme.fg ?? "#FFFFFF", accent = theme.accent ?? "#2BD563";
   const font = theme.font ?? "Lexend";
-  const ac = new AudioContext();
-  const dest = ac.createMediaStreamDestination();
+  const dac = new AudioContext(); // faqat ovozni dekodlash uchun
   onProgress(0.02, "Rasmlar yuklanmoqda…");
   const imgs = await Promise.all(scenes.map((s) => loadImg(s.image)));
   let audios = scenes.map(() => null), voiceMissed = 0, voiceNote = "";
   if (withVoice) {
     onProgress(0.05, "Diktor ovozi tayyorlanmoqda…");
-    const r = await synthAll(ac, scenes.map((sc) => sc.narration || sc.text || ""), voice, (k, n) => onProgress(0.05 + (k / n) * 0.25, `Diktor ovozi: ${k}/${n}`));
+    const r = await synthAll(dac, scenes.map((sc) => sc.narration || sc.text || ""), voice, (k, n) => onProgress(0.05 + (k / n) * 0.25, `Diktor ovozi: ${k}/${n}`));
     audios = r.bufs; voiceMissed = r.missed;
     if (r.stopped) voiceNote = "AI ovoz limiti hozircha tugagan — video qolgan qismi ovozsiz yig‘ildi.";
     else if (r.missed) voiceNote = `${r.missed} ta sahnaga ovoz tayyorlanmadi — ular ovozsiz.`;
   } else onProgress(0.1, "Tayyorlanmoqda…");
-  // Aniq davomiylik (TZ-07): sahna vaqti ssenariyda belgilangan bo'lsa aynan shu ishlatiladi; ovoz sig'masa biroz tezlashtiriladi
-  const exact = scenes.every((s) => Number(s.duration) > 0);
-  const durs = scenes.map((s, i) => exact ? Number(s.duration) : Math.max(Number(s.duration) || 3.5, audios[i] ? audios[i].duration + 0.7 : String(s.narration || s.text || s.title).split(/\s+/).length / 2.6 + 1.6));
-  const rates = audios.map((a, i) => (a ? Math.min(1.3, Math.max(1, a.duration / Math.max(0.5, durs[i] - 0.45))) : 1));
+  dac.close().catch(() => {});
+  // Davomiylik: ovoz hech qachon tezlashtirilmaydi — sahna nutqqa moslanadi (uzun sukunat ham, shoshilinch nutq ham yo'q)
+  const LEAD = 0.35, TAIL = 0.6, XF = 0.45;
+  const want = scenes.map((s) => Number(s.duration) > 0 ? Number(s.duration) : String(s.narration || s.text || s.title).split(/\s+/).length / 2.6 + 1.6);
+  const durs = scenes.map((s, i) => Math.max(3, audios[i] ? audios[i].duration + LEAD + TAIL : want[i]));
+  // Aniq davomiylik so'ralgan bo'lsa (TZ-07) va nutq qisqaroq chiqsa — qolgan vaqt sahnalarga teng taqsimlanadi
+  if (scenes.every((s) => Number(s.duration) > 0)) {
+    const target = want.reduce((a, b) => a + b, 0), cur = durs.reduce((a, b) => a + b, 0);
+    if (cur < target) durs.forEach((_, i) => (durs[i] += (target - cur) / durs.length));
+  }
+  const starts = durs.map((_, i) => durs.slice(0, i).reduce((a, b) => a + b, 0));
   const total = durs.reduce((a, b) => a + b, 0);
   const ctx = canvas.getContext("2d");
-  const stream = new MediaStream([...canvas.captureStream(30).getVideoTracks(), ...dest.stream.getAudioTracks()]);
-  const mime = ["video/mp4;codecs=avc1,mp4a", "video/mp4", "video/webm;codecs=vp9,opus", "video/webm;codecs=vp8,opus", "video/webm"].find((t) => MediaRecorder.isTypeSupported(t));
-  const recorder = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 6_000_000 });
-  const chunks = [];
-  recorder.ondataavailable = (e) => e.data.size && chunks.push(e.data);
-  recorder.start(500);
+  try { await Promise.all([`700 68px "${font}"`, `800 96px "${font}"`, "400 30px Inter", "600 20px Lexend"].map((f) => document.fonts.load(f))); } catch {}
+  onProgress(0.3, "Ovoz balandligi tekislanmoqda…");
+  const mix = audios.some(Boolean) ? await mixNarration(audios, starts.map((x) => x + LEAD), total) : null;
 
   const drawImage = (im, anim, p, area, alpha = 1) => {
     if (!im) return;
@@ -239,8 +333,8 @@ export async function renderMotion({ scenes, theme = {}, aspect = "16:9", withVo
     ctx.font = `600 ${portrait ? 26 : 20}px Lexend, Inter, sans-serif`; ctx.fillStyle = fg + "99"; ctx.fillText(brand, portrait ? 64 : 80, portrait ? 90 : 56);
     ctx.fillStyle = fg + "22"; ctx.fillRect(0, H - 6, W, 6);
     ctx.fillStyle = accent; ctx.fillRect(0, H - 6, W * (tt / total), 6);
-    if (t < 0.3) { ctx.fillStyle = bg; ctx.globalAlpha = 1 - easeIO(t / 0.3); ctx.fillRect(0, 0, W, H); ctx.globalAlpha = 1; }
-    if (d - t < 0.25) { ctx.fillStyle = bg; ctx.globalAlpha = easeIO(1 - (d - t) / 0.25) * 0.8; ctx.fillRect(0, 0, W, H); ctx.globalAlpha = 1; }
+    if (!XFADE && t < 0.3) { ctx.fillStyle = bg; ctx.globalAlpha = 1 - easeIO(t / 0.3); ctx.fillRect(0, 0, W, H); ctx.globalAlpha = 1; }
+    if (!XFADE && d - t < 0.25) { ctx.fillStyle = bg; ctx.globalAlpha = easeIO(1 - (d - t) / 0.25) * 0.8; ctx.fillRect(0, 0, W, H); ctx.globalAlpha = 1; }
   };
 
   const drawScene = (i, t) => {
@@ -307,28 +401,61 @@ export async function renderMotion({ scenes, theme = {}, aspect = "16:9", withVo
     ctx.fillStyle = fg + "22"; ctx.fillRect(0, H - 6, W, 6);
     ctx.fillStyle = accent; ctx.fillRect(0, H - 6, W * (done / total), 6);
     // o'tish effekti
-    if (t < 0.35) { ctx.fillStyle = bg; ctx.globalAlpha = 1 - easeIO(t / 0.35); ctx.fillRect(0, 0, W, H); ctx.globalAlpha = 1; }
-    if (d - t < 0.3) { ctx.fillStyle = bg; ctx.globalAlpha = easeIO(1 - (d - t) / 0.3) * 0.85; ctx.fillRect(0, 0, W, H); ctx.globalAlpha = 1; }
+    if (!XFADE && t < 0.35) { ctx.fillStyle = bg; ctx.globalAlpha = 1 - easeIO(t / 0.35); ctx.fillRect(0, 0, W, H); ctx.globalAlpha = 1; }
+    if (!XFADE && d - t < 0.3) { ctx.fillStyle = bg; ctx.globalAlpha = easeIO(1 - (d - t) / 0.3) * 0.85; ctx.fillRect(0, 0, W, H); ctx.globalAlpha = 1; }
   };
 
-  for (let i = 0; i < scenes.length; i++) {
-    if (audios[i]) { const src = ac.createBufferSource(); src.buffer = audios[i]; src.playbackRate.value = rates[i]; src.connect(dest); src.start(ac.currentTime + 0.3); src.stop(ac.currentTime + Math.max(0.4, durs[i] - 0.05)); }
-    const t0 = performance.now();
+  // Sahnalar orasida yumshoq o'tish (crossfade): oldingi sahnaning oxirgi kadri ustidan yangi sahna ochiladi
+  let XFADE = true;
+  const snap = document.createElement("canvas"); snap.width = W; snap.height = H;
+  const sctx = snap.getContext("2d");
+  let snapOf = -1;
+  const drawAt = (T) => {
+    let i = 0;
+    while (i < scenes.length - 1 && T >= starts[i + 1]) i++;
+    const t = Math.min(durs[i], Math.max(0, T - starts[i]));
+    if (i > 0 && t < XF) {
+      if (snapOf !== i) { drawScene(i - 1, durs[i - 1] - 0.001); sctx.drawImage(canvas, 0, 0); snapOf = i; }
+      drawScene(i, t);
+      ctx.globalAlpha = 1 - easeIO(t / XF); ctx.drawImage(snap, 0, 0); ctx.globalAlpha = 1;
+    } else if (i === 0 && t < 0.4) {
+      drawScene(0, t); ctx.fillStyle = bg; ctx.globalAlpha = 1 - easeIO(t / 0.4); ctx.fillRect(0, 0, W, H); ctx.globalAlpha = 1;
+    } else drawScene(i, t);
+  };
+
+  // 1) Asosiy yo'l: kadrma-kadr offlayn kodlash (WebCodecs → MP4). Brauzer fonga o'tsa ham kadr tushib qolmaydi, ovoz sinxron.
+  let out = null;
+  try { out = await encodeOffline({ canvas, W, H, total, drawAt, mix, onProgress }); }
+  catch (e) { console.warn("[motion] offlayn kodlash ishlamadi, real vaqt rejimi:", e); }
+  // 2) Zaxira: real vaqtda yozish — kadrlar ovoz soatiga bog'langan
+  if (!out) {
+    const ac = new AudioContext();
+    const dest = ac.createMediaStreamDestination();
+    const stream = new MediaStream([...canvas.captureStream(30).getVideoTracks(), ...dest.stream.getAudioTracks()]);
+    const mime = ["video/mp4;codecs=avc1,mp4a", "video/mp4", "video/webm;codecs=vp9,opus", "video/webm;codecs=vp8,opus", "video/webm"].find((t) => MediaRecorder.isTypeSupported(t));
+    const recorder = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 6_000_000, audioBitsPerSecond: 160_000 });
+    const chunks = [];
+    recorder.ondataavailable = (e) => e.data.size && chunks.push(e.data);
+    if (ac.state === "suspended") await ac.resume();
+    drawAt(0); recorder.start(500);
+    const t0 = ac.currentTime + 0.15;
+    if (mix) { const src = ac.createBufferSource(); src.buffer = mix; src.connect(dest); src.start(t0); }
     await new Promise((res) => {
       const tick = () => {
-        const t = (performance.now() - t0) / 1000;
-        drawScene(i, Math.min(t, durs[i]));
-        onProgress(0.3 + 0.7 * ((durs.slice(0, i).reduce((a, b) => a + b, 0) + t) / total), `Render: ${i + 1}/${scenes.length} sahna`);
-        if (t >= durs[i]) res(); else requestAnimationFrame(tick);
+        const T = ac.currentTime - t0;
+        if (T >= total) return res();
+        drawAt(Math.max(0, T));
+        onProgress(0.35 + 0.65 * Math.max(0, T) / total, document.hidden ? "Render: bu sahifani ochiq qoldiring…" : `Render: ${Math.round(Math.max(0, T))}/${Math.round(total)} s`);
+        document.hidden ? setTimeout(tick, 33) : requestAnimationFrame(tick);
       };
       tick();
     });
+    recorder.stop();
+    await new Promise((r) => (recorder.onstop = r));
+    ac.close();
+    out = { blob: new Blob(chunks, { type: mime.split(";")[0] }), ext: mime.includes("mp4") ? "mp4" : "webm" };
   }
-  recorder.stop();
-  await new Promise((r) => (recorder.onstop = r));
-  ac.close();
-  const blob = new Blob(chunks, { type: mime.split(";")[0] });
-  return { blob, url: URL.createObjectURL(blob), ext: mime.includes("mp4") ? "mp4" : "webm", duration: total, voiceMissed, voiceNote };
+  return { blob: out.blob, url: URL.createObjectURL(out.blob), ext: out.ext, duration: total, voiceMissed, voiceNote };
 }
 
 // ---------------------------------------------------------------- Server render uchun diktor yo'lagi (WAV)
@@ -345,27 +472,18 @@ function wavBlob(buf) {
 }
 
 /** Har sahna diktorini o'z vaqtiga joylab, bitta WAV qiladi. Ovoz chiqmagan sahnalar soni ham qaytadi. */
-export async function narrationTrack({ scenes, voice, onProgress = () => {} }) {
+export async function narrationTrack({ scenes, voice, onProgress = () => {}, stretch = true }) {
   const ac = new AudioContext();
   const r = await synthAll(ac, scenes.map((sc) => sc.narration || sc.text || ""), voice, (k, n) => onProgress(k / n, `Diktor ovozi: ${k}/${n}`));
   const bufs = r.bufs, missed = r.missed;
   ac.close?.();
   if (!bufs.some(Boolean)) return { blob: null, missed };
-  const durs = scenes.map((s) => Math.max(1, Number(s.duration) || 3));
+  // ovoz tezlashtirilmaydi va kesilmaydi: sahna nutqdan qisqa bo'lsa — cho'ziladi (yangi durations qaytadi)
+  // stretch=false: kadrlar uzunligi qat'iy (AI video) — ovoz biroz (≤1.2×) tezlashtiriladi
+  const durs = scenes.map((s, i) => Math.max(1, Number(s.duration) || 3, stretch && bufs[i] ? bufs[i].duration + 0.95 : 0));
+  const rates = stretch ? null : bufs.map((b, i) => (b ? Math.min(1.2, Math.max(1, b.duration / Math.max(0.5, durs[i] - 0.5))) : 1));
+  const starts = durs.map((_, i) => durs.slice(0, i).reduce((a, b) => a + b, 0));
   const total = durs.reduce((a, b) => a + b, 0);
-  const sr = 44100;
-  const off = new OfflineAudioContext(1, Math.ceil(total * sr), sr);
-  let at = 0;
-  bufs.forEach((b, i) => {
-    if (b) {
-      const src = off.createBufferSource();
-      src.buffer = b;
-      src.playbackRate.value = Math.min(1.3, Math.max(1, b.duration / Math.max(0.5, durs[i] - 0.45)));
-      src.connect(off.destination);
-      src.start(at + 0.15);
-      src.stop(at + durs[i] - 0.05);
-    }
-    at += durs[i];
-  });
-  return { blob: wavBlob(await off.startRendering()), missed };
+  const mix = await mixNarration(bufs, starts.map((x) => x + 0.3), total, 44100, rates);
+  return { blob: wavBlob(mix), missed, durations: durs };
 }

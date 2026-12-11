@@ -6,7 +6,7 @@ import {
 } from "./lib.ts";
 import { completeChain, completeJson, completeOnce, streamChain, parseJsonLoose, type Msg } from "./llm.ts";
 import { webImages } from "./webimages.ts";
-import { geminiTts, geminiTtsOnce, cloneSpeak, voiceStudioProbe, pcmToWav, fishTts, wavPcm } from "./voice.ts";
+import { geminiTts, geminiTtsOnce, cloneSpeak, voiceStudioProbe, pcmToWav, fishTts, wavPcm, stripCues } from "./voice.ts";
 import { webResearch, verifiedResearch, wikiSearch, searchStatus, searchProbe, type Source, type ResearchResult } from "./search.ts";
 
 const sse = (gen: (send: (o: unknown) => void) => Promise<void>) => {
@@ -942,12 +942,13 @@ async function routeStudyVoice(req: Request, uid: string) {
     for (const ch of chunks) {
       if (Date.now() > deadline) throw new Error("vaqt tugadi");
       const text = ch.map((i) => texts[i]).join("\n\n");
+      const em = await emotionize(text, uid, "friendly teacher explaining a lesson");
       let a: any = null, last = "";
       for (const m of models.filter((x) => !isCool("tts:" + x))) {
-        try { a = await geminiTtsOnce(m, text, voice, "Say clearly and warmly, like a friendly teacher, at a natural steady pace", 45_000); break; }
+        try { a = await geminiTtsOnce(m, text, voice, `Say clearly and warmly, like a friendly teacher, at a natural steady pace. ${em.style}`.trim(), 45_000); break; }
         catch (e) { last = errText(e); coolDown("tts:" + m, /timeout|aborted/i.test(last) ? "429" : last); }
       }
-      if (!a && env("FISH_API_KEY") && !isCool("tts:fish")) { try { a = await fishTts(text, undefined, 1, "wav"); } catch (e) { last = errText(e); coolDown("tts:fish", last); } }
+      if (!a && env("FISH_API_KEY") && !isCool("tts:fish")) { try { a = await fishTts(em.tagged, undefined, 1, "wav"); } catch (e) { last = errText(e); coolDown("tts:fish", last); } }
       if (!a) throw Object.assign(new Error(last || "TTS ishlamadi"), { code: "tts_off" });
       const w = wavPcm(a.bytes);
       if (w.rate !== RATE) throw new Error(`kutilmagan chastota ${w.rate}`);
@@ -1490,6 +1491,34 @@ ${src.map((s, i) => `[${i + 1}] ${s.title}\n${String(s.text ?? "").slice(0, 1600
   });
 }
 
+/** AI hissiyot: matn so'zlarini o'zgartirmasdan, kerakli joylarga [warmly], [excited], [curious]… belgilarini qo'yadi
+ *  (Fish S2 / ElevenLabs v3 shu belgilar bilan ohangni o'zgartiradi) va Gemini uchun umumiy ohang ko'rsatmasini beradi. */
+async function emotionize(text: string, uid: string, ctx = ""): Promise<{ tagged: string; style: string }> {
+  const plain = stripCues(text);
+  if (plain.length < 12) return { tagged: plain, style: "" };
+  try {
+    const r = await completeChain(await chain("fast"), [
+      { role: "system", content: `You are a voice director for an expressive text-to-speech engine. Insert short English delivery cues in square brackets right before the phrase they apply to, so the reading sounds like a real, emotional human — not a robot.
+Rules:
+- NEVER change, translate, add or remove any word of the text. Only insert cues. Keep the language, punctuation and line breaks.
+- Use about one cue per sentence (fewer for very short text), only where the feeling changes. Pick from natural cues like: [warmly], [cheerfully], [excited], [proud], [curious], [thoughtful], [serious], [calm], [softly], [gently], [confident], [surprised], [amused], [sympathetic], [encouraging], [emphasis], [short pause], [light laugh], [sighs].
+- Match the meaning: questions → [curious]; good news → [excited]/[cheerfully]; advice → [encouraging]; sad facts → [sympathetic]/[softly]; key facts → [confident]/[emphasis].
+- Also write "style": one short English sentence describing the overall voice performance (tone, energy, pace) for the whole text.
+Return ONLY JSON: {"tagged":"...","style":"..."}` },
+      { role: "user", content: (ctx ? `Context: ${ctx.slice(0, 200)}\n\n` : "") + plain.slice(0, 2500) },
+    ], { json: true, temperature: 0.4, max_tokens: 1800, timeout: 9000 }, uid, "voice");
+    const j = JSON.parse(String(r.content).replace(/^```(json)?|```$/g, "").trim());
+    const tagged = String(j.tagged ?? "").trim();
+    const norm = (x: string) => x.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+    // so'zlar o'zgarmagan bo'lishi shart — aks holda belgisiz asl matn
+    if (!tagged || norm(stripCues(tagged)) !== norm(plain) || (tagged.match(/\[/g) ?? []).length > Math.max(2, plain.split(/[.!?…]+/).length + 2)) return { tagged: plain, style: String(j.style ?? "").slice(0, 200) };
+    return { tagged, style: String(j.style ?? "").slice(0, 200) };
+  } catch { return { tagged: plain, style: "" }; }
+}
+
+/** Free tarifda yopiq yo'llar (bo'limlar: video, slides, assign, study, voice studio). */
+const PRO_ROUTE = /^(slide-image|scene-image|assign-|video-questions|video-plan|video-shot|video-finish|slides-stream|motion-script|study|intake|render-start|research-sources|clone-tts|voice-gen)/;
+
 // ================================================================ OVOZ
 async function routeTranscribe(req: Request, uid: string) {
   // Ovoz → matn limitdan yechilmaydi (TZ-25); faqat texnik himoya: daqiqasiga 40 ta
@@ -1529,9 +1558,10 @@ async function routeTts(req: Request, uid: string) {
   const models = ((await chain("tts")) as Step[]).map((x) => x.model).filter((m) => !isCool("tts:" + m));
   if (!models.length && !env("FISH_API_KEY")) return json({ error: "AI ovoz limiti hozircha tugagan. Birozdan keyin urinib ko'ring.", code: "tts_off" }, 503);
   let last = "";
+  const em = body.emotion === false ? { tagged: text, style: "" } : await emotionize(text, uid);
   for (const model of models) {
     try {
-      const a = await geminiTtsOnce(model, text, voice, body.style ? String(body.style) : undefined, 20_000);
+      const a = await geminiTtsOnce(model, text, voice, body.style ? String(body.style) : em.style ? `${em.style} Read this naturally, like a real person` : undefined, 20_000);
       return json({ audio_base64: bytesToB64(a.bytes), mime: a.mime });
     } catch (e) {
       last = errText(e);
@@ -1540,7 +1570,7 @@ async function routeTts(req: Request, uid: string) {
     }
   }
   if (env("FISH_API_KEY") && !isCool("tts:fish")) {
-    try { const a = await fishTts(text); return json({ audio_base64: bytesToB64(a.bytes), mime: a.mime }); }
+    try { const a = await fishTts(em.tagged); return json({ audio_base64: bytesToB64(a.bytes), mime: a.mime }); }
     catch (e) { last = errText(e); coolDown("tts:fish", last); }
   }
   return json({ error: /429|quota/i.test(last) ? "AI ovoz limiti hozircha tugagan. Birozdan keyin urinib ko'ring." : "Ovoz yaratilmadi", code: "tts_off" }, 503);
@@ -1552,7 +1582,8 @@ async function routeCloneTts(req: Request, uid: string) {
   const { data: v } = await db.from("voices").select("id,name,audio_url,ref_text,ext").eq("id", body.voice_id).eq("user_id", uid).single();
   if (!v) return json({ error: "Ovoz namunasi topilmadi" }, 404);
   try {
-    const a = await cloneSpeak(v, String(body.text ?? "").slice(0, 1500), Number(body.speed ?? 1));
+    const t0 = String(body.text ?? "").slice(0, 1500);
+    const a = await cloneSpeak(v, body.emotion === false ? t0 : (await emotionize(t0, uid)).tagged, Number(body.speed ?? 1));
     await logGen({ user_id: uid, kind: "voice", provider: a.engine, model: a.model, status: "ok" });
     return json({ audio_base64: bytesToB64(a.bytes), mime: a.mime });
   } catch (e) {
@@ -1576,11 +1607,12 @@ async function routeVoiceGen(req: Request, uid: string) {
       const { data: v } = await db.from("voices").select("id,name,audio_url,ref_text,ext").eq("id", voice.slice(6)).eq("user_id", uid).single();
       if (!v) { await release(res); return json({ error: "Ovoz topilmadi" }, 404); }
       label = v.name;
-      a = await cloneSpeak(v, text, speed);
+      a = await cloneSpeak(v, b.emotion === false ? text : (await emotionize(text, uid)).tagged, speed);
     } else {
       const STY: Record<string, string> = { tabiiy: "", xotirjam: "Say calmly and warmly", quvnoq: "Say cheerfully and energetically", jiddiy: "Say in a serious, confident news-anchor tone", hikoya: "Narrate like an audiobook storyteller", sekin: "Say slowly and clearly" };
       const models = ((await chain("tts")) as Step[]).map((x) => x.model);
-      a = await geminiTts(models.length ? models : ["gemini-2.5-flash-preview-tts"], text, voice, STY[String(b.style ?? "")] || undefined);
+      const em = b.emotion === false ? { tagged: text, style: "" } : await emotionize(text, uid);
+      a = await geminiTts(models.length ? models : ["gemini-2.5-flash-preview-tts"], em.tagged, voice, STY[String(b.style ?? "")] || (em.style ? `${em.style} Read this naturally, like a real person` : undefined));
     }
     const ext = /mpeg|mp3/.test(a.mime) ? "mp3" : /ogg/.test(a.mime) ? "ogg" : "wav";
     const url = await uploadMedia(uid, a.bytes, a.mime, ext, "tts");
@@ -1833,6 +1865,12 @@ Deno.serve(async (req) => {
     }
     const user = await getUser(req);
     if (!user) return json({ error: "Tizimga kiring" }, 401);
+    // Free tarifda yopiq bo'limlar: Video, Prezentatsiya, Assignmentlar, Study, Ovoz studiyasi
+    if (PRO_ROUTE.test(route)) {
+      const { data: pr } = await db.from("profiles").select("plan,role").eq("id", user.id).single();
+      const plan = pr?.role === "admin" ? "ultra" : (await db.rpc("afeks_plan_of", { p_user: user.id })).data ?? pr?.plan ?? "free";
+      if (plan === "free") return json({ error: "Bu bo'lim Pro tarifda ochiladi. Sozlamalar → Tarif bo'limidan Pro'ni oching.", code: "plan_section" }, 403);
+    }
     switch (route) {
       case "chat": return await routeChat(req, user.id);
       case "image": return await routeImage(req, user.id);

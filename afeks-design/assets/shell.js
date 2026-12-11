@@ -1,5 +1,5 @@
 // Ilova qobig'i: yon panel (Claude uslubida), yuqori panel, chat tarixi
-import { h, $, icon, logo, state, sb, go, isAdmin, displayName, saveSettings, toast, PLAN_NAME, planOf } from "./core.js";
+import { h, $, icon, logo, state, sb, go, isAdmin, displayName, saveSettings, toast, PLAN_NAME, planOf, sectionLocked, PRO_SECTIONS } from "./core.js";
 
 export const CAPS = [
   { id: "chat", icon: "chat", t: "Aqlli chat", d: "Savol-javob, maslahat, matn, tahlil — o‘zbek, rus, ingliz tillarida.", route: "/app", prompt: "" },
@@ -39,8 +39,10 @@ export async function loadChats() {
   return state.chats;
 }
 
-function navItem(path, ic, label, active) {
-  return h("a", { class: "nav-item" + (active ? " on" : ""), href: "#" + path }, icon(ic), h("span", { class: "t" }, label));
+function navItem(path, ic, label, active, badge = null, id = null) {
+  const lock = id && sectionLocked(id);
+  return h("a", { class: "nav-item" + (active ? " on" : "") + (lock ? " locked" : ""), href: "#" + path, title: lock ? `${label} — Pro tarifda` : null }, icon(ic), h("span", { class: "t" }, label),
+    lock ? h("span", { class: "nav-badge pro" }, icon("lock"), "Pro") : badge ? h("span", { class: "nav-badge" }, badge) : null);
 }
 
 function sidebar(active) {
@@ -69,11 +71,11 @@ function sidebar(active) {
       navItem("/library", "folder", "Loyihalar", active === "library"),
       navItem("/app", "chat", "Chat", active === "chat"),
       navItem("/image", "image", "Rasmlar", active === "image"),
-      navItem("/video", "video", "Video", active === "video"),
-      navItem("/slides", "slides", "Prezentatsiya", active === "slides"),
-      navItem("/assignments", "book", "Assignmentlar", active === "assign"),
-      h("a", { class: "nav-item" + (active === "study" ? " on" : ""), href: "#/study" }, icon("star"), h("span", { class: "t" }, "Study"), h("span", { class: "nav-badge" }, "Beta")),
-      h("a", { class: "nav-item" + (active === "voice" ? " on" : ""), href: "#/voice" }, icon("wave"), h("span", { class: "t" }, "Ovoz studiyasi"), h("span", { class: "nav-badge" }, "Yangi"))),
+      navItem("/video", "video", "Video", active === "video", null, "video"),
+      navItem("/slides", "slides", "Prezentatsiya", active === "slides", null, "slides"),
+      navItem("/assignments", "book", "Assignmentlar", active === "assign", null, "assign"),
+      navItem("/study", "star", "Study", active === "study", "Beta", "study"),
+      navItem("/voice", "wave", "Ovoz studiyasi", active === "voice", "Yangi", "voice")),
     chatList,
     h("div", { class: "side-foot" },
       plan === "free" ? h("a", { class: "upgrade", href: "#/settings/billing" }, icon("bolt"), h("span", {}, h("b", {}, "Pro’ga o‘tish"), h("small", {}, "Kuchliroq modellar va ko‘proq limit"))) : null,
@@ -155,8 +157,30 @@ export function shell(active, title, topRight = []) {
   return $("#view");
 }
 
+/** Free tarifda yopiq bo'lim sahifasi. */
+const LOCK_INFO = {
+  video: ["video", "AI ssenariy, rasmlar, animatsiya va diktor ovozi bilan tayyor video."],
+  slides: ["slides", "Faktlarga asoslangan, manbali va rasmli prezentatsiyalar, PPTX va video eksport."],
+  assign: ["book", "Referat va kurs ishlari — internetdan izlanib, manbalar bilan."],
+  study: ["star", "Imtihongacha shaxsiy reja, video darslar, testlar va AI bilan speaking mashqi."],
+  voice: ["wave", "Hissiyotli AI ovoz, o‘z ovozingizni klonlash va matnni ovozga aylantirish."],
+};
+export function lockedView(id) {
+  const [ic, d] = LOCK_INFO[id] ?? ["lock", ""];
+  const view = shell(id, PRO_SECTIONS[id] ?? "");
+  view.append(h("div", { class: "wrap" }, h("div", { class: "lock-page" },
+    h("div", { class: "lock-ic" }, icon(ic), h("span", {}, icon("lock"))),
+    h("h1", {}, `${PRO_SECTIONS[id]} — Pro tarifda`),
+    h("p", { class: "muted" }, d),
+    h("p", { class: "muted" }, "Free tarifda chat va rasm yaratish ochiq. Bu bo‘lim Pro yoki Ultra tarif ulanganda ishlaydi."),
+    h("div", { class: "row", style: { justifyContent: "center" } },
+      h("a", { class: "btn", href: "#/app" }, "Chatga qaytish"),
+      h("a", { class: "btn primary", href: "#/settings/billing" }, icon("bolt"), "Pro’ni ochish")))));
+}
+
 /** Limit yoki tarif xatosi — aniq qaysi chegara, qancha qoldi va qachon bo'shashi (TZ-04). */
 export function needCredits(e) {
+  if (e?.code === "plan_section") { location.hash = "#/settings/billing"; toast(e.message, "bad"); return; }
   if (["limit_h6", "limit_d7", "plan"].includes(e?.code)) {
     import("./core.js").then(({ modal }) => {
       const st = e.state ?? {};

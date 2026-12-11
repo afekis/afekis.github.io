@@ -221,6 +221,7 @@ function storyboard(root, script, opts) {
       scenes: scenes.map((x, i) => ({ visual: x.visual, title: x.title, text: x.text, number: x.number, image: x.image, animation: x.animation, chart: x.chart, narration: x.narration, duration: durs[i] })) };
     if (opts.withVoice) {
       const nt = await narrationTrack({ scenes: spec.scenes, voice: opts.voice, onProgress: (p, l) => { bar.style.width = Math.round(p * 15) + "%"; rstat.textContent = l; } });
+      if (nt.durations) spec.scenes.forEach((x, i) => (x.duration = nt.durations[i]));
       if (nt.blob) {
         const path = `${state.user.id}/narration/${Date.now()}.wav`;
         const { error } = await sb.storage.from("media").upload(path, nt.blob, { contentType: "audio/wav" });
@@ -234,7 +235,7 @@ function storyboard(root, script, opts) {
     for (;;) {
       await new Promise((r) => setTimeout(r, 4000));
       const r = await api("render-status", { job_id: st.job_id });
-      if (r.status === "done") return { url: r.url, ext: "mp4", duration: durs.reduce((a, b) => a + b, 0) };
+      if (r.status === "done") return { url: r.url, ext: "mp4", duration: spec.scenes.reduce((a, x) => a + x.duration, 0) };
       if (r.status === "error") throw Object.assign(new Error(r.error || "Render xatosi"), { stage: "render" });
       const p = Number(r.progress) || 0;
       bar.style.width = Math.round(15 + p * 85) + "%";
@@ -497,7 +498,7 @@ async function runJob(out, jobId, gal) {
         // Har sahna (2 kadr) uchun diktor matni — tanlangan ovoz yoki o'z klon ovozingiz bilan
         const sc = (plan.scenes ?? []).map((x) => ({ narration: x.narration || x.summary || x.title, duration: slot * (x.shots?.length || 2) }));
         try {
-          const nt = await narrationTrack({ scenes: sc, voice: state.settings.voice, onProgress: (p, l) => (stage.textContent = l) });
+          const nt = await narrationTrack({ scenes: sc, voice: state.settings.voice, onProgress: (p, l) => (stage.textContent = l), stretch: false });
           audio = nt.blob;
           if (nt.missed) toast(`${nt.missed} ta sahnaga ovoz tayyorlanmadi — ular ovozsiz.`);
         } catch (e) { toast("Diktor ovozi tayyorlanmadi — video ovozsiz yig‘iladi."); }

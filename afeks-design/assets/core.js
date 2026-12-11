@@ -487,6 +487,9 @@ window.addEventListener("hashchange", render);
 export const PLAN_RANK = { free: 0, pro: 1, ultra: 2, business: 2 };
 export const PLAN_NAME = { free: "Free", pro: "Pro", ultra: "Ultra", business: "Ultra" };
 export const planOf = () => (state.profile?.plan ?? "free");
+/** Free tarifda yopiq studiya bo'limlari (Pro va yuqorida ochiq). */
+export const PRO_SECTIONS = { video: "Video", slides: "Prezentatsiya", assign: "Assignmentlar", study: "Study", voice: "Ovoz studiyasi" };
+export const sectionLocked = (id) => !isAdmin() && planOf() === "free" && id in PRO_SECTIONS;
 export const canUse = (minPlan) => isAdmin() || (PLAN_RANK[planOf()] ?? 0) >= (PLAN_RANK[minPlan] ?? 0);
 
 // ---------------------------------------------------------------- 6 soat / 7 kun limitlari (TZ-04, TZ-30)

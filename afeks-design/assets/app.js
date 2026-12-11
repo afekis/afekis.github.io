@@ -1,6 +1,6 @@
 // AFEKS Design — kirish nuqtasi
-import { sb, state, route, render, go, configured, loadProfile, loadAppSettings, applyTheme, $, toast, h } from "./core.js";
-import { loadChats, toggleSide } from "./shell.js";
+import { sb, state, route, render, go, configured, loadProfile, loadAppSettings, applyTheme, $, toast, h, sectionLocked } from "./core.js";
+import { loadChats, toggleSide, lockedView } from "./shell.js";
 import { landing, login, setupNeeded, legal } from "./landing.js";
 import { chatView } from "./chat.js";
 import { imageStudio } from "./images.js";
@@ -17,6 +17,8 @@ import { splash } from "./core.js";
 
 applyTheme();
 
+/** Free tarifda yopiq bo'lim — Pro sahifasi ko'rsatiladi. */
+const pro = (id, fn) => (...a) => (sectionLocked(id) ? lockedView(id) : fn(...a));
 const authed = (fn) => async (...a) => {
   if (!state.user) {
     const { data } = await sb.auth.getSession();
@@ -37,14 +39,14 @@ route(/^\/p\/([\w-]+)$/, (id) => publicDeck(id));
 route(/^\/app(?:\?(.*))?$/, authed((q) => chatView(null, q ?? "")));
 route(/^\/c\/([\w-]+)$/, authed((id) => chatView(id)));
 route(/^\/image$/, authed(() => imageStudio()));
-route(/^\/video$/, authed(() => videoStudio()));
-route(/^\/slides(?:\/([\w-]+))?$/, authed((id) => slidesStudio(id)));
-route(/^\/assignments(?:\/([\w-]+))?$/, authed((id) => assignmentsView(id)));
+route(/^\/video$/, authed(pro("video", () => videoStudio())));
+route(/^\/slides(?:\/([\w-]+))?$/, authed(pro("slides", (id) => slidesStudio(id))));
+route(/^\/assignments(?:\/([\w-]+))?$/, authed(pro("assign", (id) => assignmentsView(id))));
 route(/^\/settings(?:\/([\w-]+))?$/, authed((t) => settingsView(t ?? "general")));
 route(/^\/admin(?:\/(\w+))?$/, () => go("/app"));
-route(/^\/study(?:\/([\w-]+))?$/, authed((id) => studyView(id)));
+route(/^\/study(?:\/([\w-]+))?$/, authed(pro("study", (id) => studyView(id))));
 route(/^\/library$/, authed(() => libraryView()));
-route(/^\/voice(?:\/(\w+))?$/, authed((t) => voiceView(t ?? "tts")));
+route(/^\/voice(?:\/(\w+))?$/, authed(pro("voice", (t) => voiceView(t ?? "tts"))));
 route(/^\/services$/, () => go("/app"));
 
 async function onSession(session) {
