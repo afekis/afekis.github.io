@@ -1,8 +1,7 @@
 // AFEKS Study — shaxsiy mustaqil o'quv tizimi (5 bosqich): manbali maqola → Remotion video dars → AI kurator → test → natijalar tahlili.
 import { askIntake } from "./intake.js";
-import { h, icon, state, sb, toast, api, md, go, ago, myUsage, usageOf } from "./core.js";
+import { h, icon, state, sb, toast, api, md, go, ago, myUsage, usageOf, Recorder, transcribe } from "./core.js";
 import { shell, needCredits } from "./shell.js";
-import { narrationTrack } from "./motion.js";
 
 const LEVELS = [["1-4", "1–4 sinf"], ["5-9", "5–9 sinf"], ["10-11", "10–11 sinf"], ["talaba", "Talaba"], ["kattalar", "Kattalar"]];
 const STYLES = [["qattiq", "Qattiqqo‘l"], ["dostona", "Do‘stona"], ["amaliy", "Amaliy"]];
@@ -60,10 +59,11 @@ function citeHtml(text, sources) {
 export async function studyView(id) {
   if (id) return lessonView(id);
   const view = shell("study", "Study");
-  const f = { topic: "", level: state.settings.studyLevel ?? "5-9", style: "dostona", goal: "85%+ o‘zlashtirish", minutes: "45", notes: "" };
+  const pre = sessionStorage.getItem("afeks-study-topic"); sessionStorage.removeItem("afeks-study-topic");
+  const f = { topic: pre ?? "", level: state.settings.studyLevel ?? "5-9", style: "dostona", goal: "85%+ o‘zlashtirish", minutes: "45", notes: "" };
   const lim = h("small", { class: "muted" });
   limitText().then((t) => (lim.textContent = t));
-  const topic = h("input", { class: "input lg", placeholder: "Mavzu yoki fan: masalan, Pifagor teoremasi, Fotosintez, Amir Temur davri…", maxlength: "300", "aria-label": "Mavzu", oninput: (e) => (f.topic = e.target.value), onkeydown: (e) => { if (e.key === "Enter") start.click(); } });
+  const topic = h("input", { class: "input lg", value: f.topic, placeholder: "Mavzu yoki fan: masalan, Pifagor teoremasi, Fotosintez, Amir Temur davri…", maxlength: "300", "aria-label": "Mavzu", oninput: (e) => (f.topic = e.target.value), onkeydown: (e) => { if (e.key === "Enter") start.click(); } });
   const goal = h("input", { class: "input", value: f.goal, maxlength: "160", "aria-label": "Maqsad", oninput: (e) => (f.goal = e.target.value), placeholder: "Masalan: 85%+ o‘zlashtirish yoki imtihonga tayyorlanish" });
   const notes = h("textarea", { class: "textarea", rows: "4", placeholder: "Ixtiyoriy: o‘qituvchi bergan reja, konspekt yoki savollar.", oninput: (e) => (f.notes = e.target.value) });
   const stat = h("div", { class: "muted", "aria-live": "polite" });
@@ -122,6 +122,93 @@ export async function studyView(id) {
   }
 }
 
+
+// ---------------------------------------------------------------- Speaking mashqi (AI imtihonchi)
+const SPEAK_RE = /ielts|toefl|cefr|multilevel|duolingo|speaking|ingliz|english|nemis|german|fransuz|french|rus tili|xitoy|chinese|hsk|koreys|topik|yapon|jlpt/i;
+function speakingPanel(id, title, onClose) {
+  const synth = window.speechSynthesis;
+  const enVoice = () => { const vs = synth?.getVoices?.() ?? []; return vs.find((v) => /en-GB/i.test(v.lang)) ?? vs.find((v) => /^en/i.test(v.lang)) ?? null; };
+  const say = (t) => new Promise((res) => { if (!synth) return res(); synth.cancel(); const u = new SpeechSynthesisUtterance(t.replace(/\n/g, ". ")); const v = enVoice(); if (v) u.voice = v; u.lang = v?.lang ?? "en-GB"; u.rate = 0.95; u.onend = res; u.onerror = res; synth.speak(u); });
+  const hist = [];
+  let cur = null, rec = null, timer = null, sec = 0;
+  const bg = h("div", { class: "modal-bg sp-bg" });
+  const box = h("div", { class: "modal sp-box", role: "dialog", "aria-modal": "true", "aria-label": "Speaking mashqi" });
+  bg.append(box); document.body.append(bg);
+  const close = () => { synth?.cancel(); clearInterval(timer); try { rec?.stop(); } catch { /* */ } bg.remove(); onClose?.(); };
+  const head = () => h("div", { class: "row", style: { gap: "10px" } }, h("span", { class: "vs-av" }, icon("mic")), h("div", { class: "col grow", style: { gap: "2px" } }, h("b", {}, "Speaking mashqi — AI imtihonchi"), h("small", { class: "muted" }, title)),
+    h("button", { class: "icon-btn", type: "button", "aria-label": "Yopish", onclick: close }, icon("x")));
+  const err = (e) => box.append(h("div", { class: "retry-box" }, e.message ?? String(e)));
+
+  const intro = () => box.replaceChildren(head(),
+    h("p", {}, "Haqiqiy imtihondagidek: imtihonchi savolni ovoz bilan beradi, siz mikrofonga gapirasiz. Har javobdan keyin qisqa izoh, oxirida ball va batafsil tahlil."),
+    h("ul", { class: "muted", style: { margin: 0 } }, h("li", {}, "Tinch joyda, mikrofonni yaqin tuting."), h("li", {}, "Javoblarni to‘liq gaplar bilan, misollar bilan bering."), h("li", {}, "Kamida 3 ta javobdan keyin istalgan payt yakunlab, baho olishingiz mumkin.")),
+    h("button", { class: "btn primary lg", type: "button", onclick: () => next() }, icon("play"), "Testni boshlash"));
+
+  const next = async (finish = false) => {
+    synth?.cancel();
+    box.replaceChildren(head(), h("div", { class: "row", style: { gap: "10px", padding: "20px 0" } }, h("span", { class: "spinner" }), h("span", { class: "muted" }, finish ? "Imtihonchi javoblaringizni baholamoqda… (20–40 soniya)" : "Imtihonchi keyingi savolni tayyorlamoqda…")));
+    try {
+      const r = await api("study-speaking", { id, history: hist, finish });
+      if (r.result) return result(r.result, r.history);
+      cur = r; ask(r);
+    } catch (e) { box.replaceChildren(head()); err(e); box.append(h("button", { class: "btn", type: "button", onclick: () => next(finish) }, icon("refresh"), "Qayta urinish")); }
+  };
+
+  const ask = async (q) => {
+    const fb = q.feedback ? h("div", { class: "sp-fb" }, h("b", {}, "Oldingi javobingiz: "), q.feedback) : null;
+    const timeEl = h("b", { class: "sp-timer" }, "");
+    const recBtn = h("button", { class: "vs-rec", type: "button", "aria-label": "Gapirishni boshlash" }, icon("mic"));
+    const hint = h("small", { class: "muted" }, "Savolni tinglang, so‘ng mikrofonni bosib gapiring.");
+    const doneBtn = h("button", { class: "btn primary", type: "button", disabled: true }, icon("check"), "Javobni yuborish");
+    const finBtn = hist.length >= 3 ? h("button", { class: "btn ghost", type: "button", onclick: () => next(true) }, "Yakunlash va baholash") : null;
+    box.replaceChildren(head(), fb,
+      h("div", { class: "sp-q" }, h("small", { class: "plan-type" }, q.part || `Savol ${hist.length + 1}`), h("div", { class: "sp-qtext" }, ...q.question.split("\n").map((l) => h("div", {}, l))),
+        h("button", { class: "btn ghost sm", type: "button", onclick: () => say(q.question) }, icon("speaker"), "Qayta eshitish")),
+      h("div", { class: "row", style: { gap: "16px", justifyContent: "center", padding: "10px 0" } }, recBtn, timeEl),
+      hint, h("div", { class: "row", style: { flexWrap: "wrap" } }, finBtn, h("span", { class: "spacer" }), doneBtn));
+    const stopRec = async () => {
+      clearInterval(timer); recBtn.classList.remove("on");
+      const blob = await rec.stop(); rec = null;
+      doneBtn.disabled = true; hint.textContent = "Javobingiz matnga aylantirilmoqda…";
+      try {
+        const text = (await transcribe(blob, "en")).trim();
+        hist.push({ q: q.question, a: text, sec });
+        hint.replaceChildren(h("b", {}, "Siz: "), text || "(nutq aniqlanmadi)");
+        setTimeout(() => next(false), 900);
+      } catch (e) { hint.textContent = "Matnga aylantirilmadi: " + e.message; recBtn.disabled = false; }
+    };
+    recBtn.onclick = async () => {
+      if (rec) return stopRec();
+      synth?.cancel();
+      try { rec = new Recorder(); await rec.start(); } catch { rec = null; return toast("Mikrofonga ruxsat bering.", "bad"); }
+      sec = 0; recBtn.classList.add("on"); hint.textContent = "Gapiring… tugatgach mikrofonni yoki «Javobni yuborish»ni bosing."; doneBtn.disabled = false;
+      const lim = q.speak_seconds || 45;
+      timer = setInterval(() => { sec++; timeEl.textContent = `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")} / ${Math.floor(lim / 60)}:${String(lim % 60).padStart(2, "0")}`; if (sec >= lim + 15) stopRec(); }, 1000);
+    };
+    doneBtn.onclick = () => rec && stopRec();
+    await say(q.question);
+    if (q.prep_seconds > 0) {
+      let p = q.prep_seconds; recBtn.disabled = true;
+      await new Promise((res) => { const t = setInterval(() => { timeEl.textContent = `Tayyorlanish: ${p}s`; if (--p < 0) { clearInterval(t); res(); } }, 1000); });
+      recBtn.disabled = false; timeEl.textContent = ""; hint.textContent = "Tayyorlanish vaqti tugadi — mikrofonni bosib gapiring (1–2 daqiqa).";
+    }
+  };
+
+  const result = (R, tries) => box.replaceChildren(head(),
+    h("div", { class: "sp-score" }, h("small", {}, "Taxminiy natija"), h("b", {}, String(R.score))),
+    h("div", { class: "sp-crit" }, (R.criteria ?? []).map((c) => h("div", { class: "sp-c" }, h("div", { class: "row" }, h("b", { class: "grow" }, c.name), h("b", { style: { color: "var(--accent)" } }, String(c.score))), h("small", { class: "muted" }, c.comment_uz)))),
+    R.strengths_uz?.length ? h("div", {}, h("h4", {}, "Kuchli tomonlar"), h("ul", {}, R.strengths_uz.map((t) => h("li", {}, t)))) : null,
+    R.mistakes?.length ? h("div", {}, h("h4", {}, "Xatolar va to‘g‘risi"), h("div", { class: "sp-mis" }, R.mistakes.slice(0, 8).map((m) => h("div", { class: "sp-m" }, h("div", { class: "bad-txt" }, "✗ ", m.said), h("div", { style: { color: "var(--accent)" } }, "✓ ", m.better), h("small", { class: "muted" }, m.why_uz))))) : null,
+    R.better_answer?.answer ? h("div", {}, h("h4", {}, "Namuna javob (yuqoriroq ball uchun)"), h("small", { class: "muted" }, R.better_answer.question), h("blockquote", { class: "clone-text" }, R.better_answer.answer),
+      h("button", { class: "btn ghost sm", type: "button", onclick: () => say(R.better_answer.answer) }, icon("speaker"), "Tinglash")) : null,
+    R.next_steps_uz?.length ? h("div", {}, h("h4", {}, "Keyingi mashqlar"), h("ul", {}, R.next_steps_uz.map((t) => h("li", {}, t)))) : null,
+    tries?.length > 1 ? h("small", { class: "muted" }, "Oldingi urinishlar: " + tries.slice(0, -1).map((t) => t.score).join(" → ")) : null,
+    h("div", { class: "row" }, h("span", { class: "spacer" }), h("button", { class: "btn", type: "button", onclick: () => { hist.length = 0; intro(); } }, icon("refresh"), "Yana mashq qilish"), h("button", { class: "btn primary", type: "button", onclick: close }, "Yopish")));
+
+  synth?.getVoices?.();
+  intro();
+}
+
 // ---------------------------------------------------------------- Dars
 async function lessonView(id) {
   const view = shell("study", "Study");
@@ -167,6 +254,52 @@ async function lessonView(id) {
     catch (err) { building.stop(); building = null; const box = h("div", {}); body.prepend(box); fail(err, box); document.querySelectorAll(".study-build-btn").forEach((b) => (b.disabled = false)); }
   };
 
+
+  // Imtihon (maqsad) kunigacha reja
+  const planCard = () => {
+    const box = h("section", { class: "study-plan" });
+    const fmt = (iso) => { try { return new Date(iso + "T00:00:00").toLocaleDateString("uz-UZ", { day: "numeric", month: "short" }); } catch { return iso; } };
+    const draw = () => {
+      const pl = D().plan;
+      if (!pl) {
+        const date = h("input", { type: "date", class: "input", "aria-label": "Imtihon sanasi (ixtiyoriy)", style: { maxWidth: "190px" } });
+        const btn = h("button", { class: "btn primary", type: "button", onclick: async () => {
+          btn.disabled = true;
+          const pc = progressCard("Imtihon kunigacha reja tuzilmoqda", ["Muddat va hozirgi daraja hisobga olinmoqda", "Haftalar/kunlar bo‘yicha mavzular taqsimlanmoqda", "Mock testlar va takrorlash qo‘yilmoqda"], { every: 9000, note: "20–40 soniya." });
+          box.append(pc.el);
+          try { const r = await api("study-plan", { id, date: date.value || undefined }); row.data.plan = r.plan; pc.stop(); draw(); toast("Reja tayyor!"); }
+          catch (e) { pc.stop(); fail(e); btn.disabled = false; }
+        } }, icon("calendar"), D().exam ? "Imtihon kunigacha reja tuzish" : "O‘quv reja tuzish");
+        box.replaceChildren(h("div", { class: "row", style: { flexWrap: "wrap", gap: "10px" } },
+          h("div", { class: "col grow", style: { gap: "2px" } }, h("b", {}, D().exam ? `${D().exam.name}: imtihon kunigacha reja` : "Maqsadgacha o‘quv reja"),
+            h("small", { class: "muted" }, "Javoblaringizdagi muddat va darajaga qarab kunma-kun yoki haftama-hafta reja. Sana aniq bo‘lsa, kiriting.")),
+          date, btn));
+        return;
+      }
+      const done = new Set(P().plan_done ?? []);
+      const left = pl.exam_date ? Math.ceil((new Date(pl.exam_date + "T00:00:00") - new Date()) / 86400000) : null;
+      const today = new Date().toISOString().slice(0, 10);
+      box.replaceChildren(
+        h("div", { class: "row", style: { flexWrap: "wrap", gap: "10px" } },
+          h("div", { class: "col grow", style: { gap: "2px" } }, h("b", {}, D().exam ? `${D().exam.name}: imtihon kunigacha reja` : "O‘quv reja"),
+            h("small", { class: "muted" }, pl.summary)),
+          left != null ? h("div", { class: "plan-count" }, h("b", {}, String(Math.max(0, left))), h("small", {}, left > 0 ? `kun qoldi · ${fmt(pl.exam_date)}` : "imtihon kuni")) : null),
+        h("div", { class: "plan-prog" }, h("i", { style: { width: `${Math.round((done.size / Math.max(1, pl.items.length)) * 100)}%` } })),
+        h("ol", { class: "plan-list" }, pl.items.map((it, k) => h("li", { class: (done.has(k) ? "done " : "") + (it.date === today || (pl.mode === "weekly" && it.date <= today && (pl.items[k + 1]?.date ?? "9999") > today) ? "now" : "") },
+          h("input", { type: "checkbox", checked: done.has(k), "aria-label": `${it.title} bajarildi`, onchange: async (e) => {
+            e.target.checked ? done.add(k) : done.delete(k);
+            row.progress = { ...P(), plan_done: [...done] }; await sb.from("study_lessons").update({ progress: row.progress }).eq("id", id); draw();
+          } }),
+          h("div", { class: "col grow", style: { gap: "2px", minWidth: 0 } },
+            h("div", { class: "row", style: { gap: "8px" } }, h("small", { class: "plan-date" }, (pl.mode === "weekly" ? "Hafta · " : "") + fmt(it.date)), h("b", {}, it.title), h("span", { class: "plan-type t-" + it.type }, it.type), h("small", { class: "muted" }, `${it.minutes} daq`)),
+            it.tasks.length ? h("small", { class: "muted" }, it.tasks.join(" · ")) : null),
+          it.type !== "dam" ? h("button", { class: "btn sm", type: "button", onclick: () => { sessionStorage.setItem("afeks-study-topic", `${D().exam?.name ?? D().topic}: ${it.title}`); go("/study"); } }, "Darsni boshlash") : null))),
+        h("button", { class: "btn ghost sm", type: "button", onclick: async () => { if (!confirm("Reja qaytadan tuzilsinmi? Belgilangan kunlar tozalanadi.")) return; row.data.plan = null; row.progress = { ...P(), plan_done: [] }; await sb.from("study_lessons").update({ progress: row.progress }).eq("id", id); await api("study-plan", { id, again: true }).then((r) => { row.data.plan = r.plan; draw(); }).catch((e) => fail(e)); } }, icon("refresh"), "Rejani qayta tuzish"));
+    };
+    draw();
+    return box;
+  };
+
   // 1 — Manba va maqola
   const stage1 = () => {
     const A = D().article, S = D().sources ?? [];
@@ -174,6 +307,7 @@ async function lessonView(id) {
     const more = h("div", {});
     const cites = (arr) => (arr?.length ? " " + arr.map((n) => `[${n}]`).join("") : " (Manbada aniq tasdiqlanmadi)");
     return h("div", { class: "col" },
+      planCard(),
       h("article", { class: "study-article" },
         h("h2", {}, A.title || D().topic), A.intro ? h("div", { class: "lead", html: citeHtml(A.intro, S) }) : null,
         ...A.sections.map((sec, i) => h("section", {}, h("h3", {}, sec.heading,
@@ -200,22 +334,43 @@ async function lessonView(id) {
     const V = D().video;
     const holder = h("div", { class: "study-player" }, h("div", { class: "player-loading" }, "Video dars yuklanmoqda…"));
     const vstat = h("small", { class: "muted", "aria-live": "polite" });
-    let audioUrl = null;
-    const props = () => ({ title: V.title, aspect: "16:9", captions: true, audio_url: audioUrl, scenes: V.scenes });
+    let audioUrl = null, durations = null, browserVoice = false;
+    // Ovoz bo'lsa — sahna vaqtlari haqiqiy ovoz uzunligiga teng (video ovozdan orqada qolmaydi)
+    const scenesNow = () => (durations ? V.scenes.map((sc, i) => ({ ...sc, duration: Math.max(2, durations[i] ?? sc.duration) })) : V.scenes);
+    const props = () => ({ title: V.title, aspect: "16:9", captions: true, audio_url: audioUrl, scenes: scenesNow() });
+    // Zaxira: AI ovoz limiti tugasa — brauzer ovozi har sahnani shu sahna boshlanganda o'qiydi
+    const synth = window.speechSynthesis;
+    const pickVoice = () => { const vs = synth?.getVoices?.() ?? []; return vs.find((v) => /^uz/i.test(v.lang)) ?? vs.find((v) => /^tr/i.test(v.lang)) ?? vs.find((v) => /^ru/i.test(v.lang)) ?? null; };
+    const onScene = (i, playing) => {
+      if (!browserVoice || !synth || !playing) return;
+      synth.cancel();
+      const sc = V.scenes[i]; const t = sc?.narration || sc?.text; if (!t) return;
+      const u = new SpeechSynthesisUtterance(t); const v = pickVoice(); if (v) { u.voice = v; u.lang = v.lang; } else u.lang = "uz-UZ";
+      u.rate = 1.02; synth.speak(u);
+    };
+    const onPause = () => synth?.cancel();
     import(PLAYER_URL).then(({ mountStudyPlayer }) => {
       holder.replaceChildren();
       player?.unmount?.();
-      player = mountStudyPlayer(holder, props());
+      player = mountStudyPlayer(holder, props(), { onScene, onPause });
+      if (D().narration?.url) { audioUrl = D().narration.url; durations = D().narration.durations; player.update(props()); vstat.textContent = "Diktor ovozi ulangan."; }
     }).catch(() => holder.replaceChildren(h("p", { class: "muted" }, "Video pleyer yuklanmadi. Sahifani yangilang.")));
     const voiceBtn = h("button", { class: "btn", type: "button", onclick: async () => {
       voiceBtn.disabled = true;
+      const steps = ["Diktor matni bo‘laklarga ajratilmoqda", "Ovoz yozilmoqda (AI diktor)", "Sahnalar ovozga moslanmoqda"];
+      let k = 0; vstat.textContent = steps[0] + "… (30–90 soniya)";
+      const tk = setInterval(() => { k = Math.min(steps.length - 1, k + 1); vstat.textContent = steps[k] + "…"; }, 15000);
       try {
-        const nt = await narrationTrack({ scenes: V.scenes, voice: state.settings.voice, onProgress: (p, l) => (vstat.textContent = l) });
-        if (!nt.blob) throw new Error("Diktor ovozi tayyorlanmadi — subtitrlar bilan ko‘rishingiz mumkin.");
-        audioUrl = URL.createObjectURL(nt.blob);
+        const r = await api("study-voice", { id, voice: state.settings.voice });
+        row.data.narration = r; audioUrl = r.url; durations = r.durations; browserVoice = false;
         player?.update(props());
-        vstat.textContent = nt.missed ? `${nt.missed} ta sahnada ovoz chiqmadi.` : "Diktor ovozi qo‘shildi — videoni boshidan qo‘ying.";
-      } catch (e) { vstat.textContent = e.message; } finally { voiceBtn.disabled = false; }
+        vstat.textContent = "Diktor ovozi qo‘shildi — videoni boshidan qo‘ying. Ovoz saqlandi, keyingi safar darhol ochiladi.";
+      } catch (e) {
+        if (e.code === "tts_off" && synth) {
+          browserVoice = true; audioUrl = null; durations = null; player?.update(props());
+          vstat.textContent = "AI ovoz limiti hozircha tugagan — brauzer ovozi bilan o‘qiladi (har sahna o‘z vaqtida). Keyinroq «Diktor ovozi»ni qayta bosing.";
+        } else vstat.textContent = e.message;
+      } finally { clearInterval(tk); voiceBtn.disabled = false; }
     } }, icon("speaker"), "Diktor ovozi");
     const targets = V.scenes.map((s, i) => [s, i]).filter(([s]) => s.type === "intro" || s.type === "example").slice(0, 3);
     const brollBtn = h("button", { class: "btn", type: "button", title: "Wan va boshqa AI video modellari bilan sahnaga jonli lavha qo‘shadi (har biri 5 s video limitidan)", onclick: async () => {
@@ -235,7 +390,7 @@ async function lessonView(id) {
     const mp4Btn = h("button", { class: "btn ghost", type: "button", onclick: async () => {
       mp4Btn.disabled = true; vstat.textContent = "Server render boshlanmoqda…";
       try {
-        const st = await api("render-start", { engine: "remotion", spec: { composition: "Study", title: V.title, aspect: "16:9", fps: 30, captions: true, scenes: V.scenes } });
+        const st = await api("render-start", { engine: "remotion", spec: { composition: "Study", title: V.title, aspect: "16:9", fps: 30, captions: true, scenes: scenesNow(), audio_url: audioUrl } });
         for (;;) {
           await new Promise((ok) => setTimeout(ok, 4000));
           const r = await api("render-status", { job_id: st.job_id });
@@ -344,7 +499,7 @@ async function lessonView(id) {
   };
 
   const draw = () => {
-    if (cur !== 2) { player?.unmount?.(); player = null; }
+    if (cur !== 2) { player?.unmount?.(); player = null; window.speechSynthesis?.cancel?.(); }
     const next = cur === 1 && !D().video && !building
       ? h("div", { class: "study-next" }, h("span", { class: "grow" }, h("b", {}, "Keyingi qadam: "), "maqolani o‘qing va video darsni tayyorlang — kurator va test ham birga tuziladi."),
           h("button", { class: "btn primary study-build-btn", type: "button", onclick: buildLesson }, icon("play"), "Video darsni tayyorlash"))
@@ -357,6 +512,7 @@ async function lessonView(id) {
     h("div", { class: "row", style: { flexWrap: "wrap" } }, h("a", { class: "btn ghost sm", href: "#/study" }, "← Darslar"), h("span", { class: "spacer" }),
       h("small", { class: "muted" }, [STYLES.find(([v]) => v === D0.style)?.[1], LEVELS.find(([v]) => v === D0.level)?.[1], `${D0.minutes} daq`, D0.goal].filter(Boolean).join(" · "))),
     h("h1", { class: "study-h1" }, D0.article?.title || D0.topic),
+    SPEAK_RE.test(`${D0.topic} ${D0.exam?.name ?? ""} ${D0.intake ?? ""}`) ? h("button", { class: "btn speak-btn", type: "button", onclick: () => speakingPanel(id, D0.exam?.name ?? D0.topic) }, icon("mic"), "Speaking mashqi — AI imtihonchi bilan", h("span", { class: "nav-badge" }, "Yangi")) : null,
     steps, body));
   drawSteps(); draw();
 }

@@ -3,7 +3,7 @@ import React from "react";
 import { AbsoluteFill, Audio, Img, OffthreadVideo, Sequence, Video, interpolate, spring, useCurrentFrame, useVideoConfig, Easing, getRemotionEnvironment } from "remotion";
 
 export type StudyScene = {
-  type: "intro" | "concept" | "formula" | "flow" | "cycle" | "compare" | "timeline" | "example" | "quiz" | "summary";
+  type: "intro" | "concept" | "formula" | "flow" | "cycle" | "compare" | "timeline" | "example" | "quiz" | "summary" | "steps" | "chart" | "diagram";
   title?: string; text?: string; items?: string[]; formula?: string; left?: string; right?: string; pairs?: [string, string][];
   answer?: string; narration?: string; duration?: number; media?: string; media_type?: "video" | "image"; source?: string;
 };
@@ -242,6 +242,88 @@ const Summary: React.FC<{ s: StudyScene; c: C }> = ({ s, c }) => {
   );
 };
 
+// Ishlangan misol: yechim qatorlari birma-bir yoziladi, joriy qator ajratiladi, oxirida javob ramkada
+const Steps: React.FC<{ s: StudyScene; c: C }> = ({ s, c }) => {
+  const { u, sp, f, fps } = useS();
+  const lines = (s.items ?? []).slice(0, 7);
+  const dur = (s.duration ?? 10) * fps;
+  const per = (dur * 0.78) / Math.max(1, lines.length + (s.answer ? 1 : 0));
+  const shown = Math.min(lines.length, Math.floor((f - fps * 0.6) / per) + 1);
+  const ansP = s.answer ? sp(fps * 0.6 + per * lines.length, 14) : 0;
+  return (
+    <AbsoluteFill style={{ padding: "5% 8%", justifyContent: "center" }}>
+      <div style={{ opacity: sp(0) }}><Chip c={c} u={u}>Misolni birga yechamiz</Chip></div>
+      <div style={{ height: u * 1.6 }} /><Heading text={s.title} c={c} size={u * 5} delay={2} />
+      {s.text ? <div style={{ marginTop: u * 1.4, fontSize: u * 2.7, color: c.muted, opacity: sp(6) }}>{s.text}</div> : null}
+      <div style={{ marginTop: u * 3, display: "grid", gap: u * 1.1, fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace" }}>
+        {lines.map((ln, i) => {
+          if (i >= shown) return <div key={i} style={{ height: u * 4.6 }} />;
+          const local = f - (fps * 0.6 + per * i);
+          const chars = Math.max(0, Math.min(ln.length, Math.floor(local / 1.1)));
+          const on = i === shown - 1 && chars < ln.length + 8;
+          return <div key={i} style={{ display: "flex", alignItems: "center", gap: u * 1.6, padding: `${u * 0.8}px ${u * 1.6}px`, borderRadius: u * 1.2, background: on ? `${c.ac}22` : "transparent", borderLeft: `${u * 0.5}px solid ${on ? c.ac : c.fg + "22"}`, fontSize: u * 3.1, color: c.fg }}>
+            <span style={{ color: c.ac, fontWeight: 800, width: u * 4 }}>{i + 1}.</span><span>{ln.slice(0, chars)}{chars < ln.length ? <span style={{ color: c.ac }}>▍</span> : null}</span></div>;
+        })}
+      </div>
+      {s.answer ? <div style={{ marginTop: u * 2.4, alignSelf: "flex-start", padding: `${u * 1.4}px ${u * 2.6}px`, borderRadius: u * 1.6, border: `${u * 0.45}px solid ${c.ac}`, background: `${c.ac}26`, fontSize: u * 3.6, fontWeight: 900, color: c.fg, opacity: ansP, transform: `scale(${0.85 + ansP * 0.15})` }}>Javob: {s.answer}</div> : null}
+    </AbsoluteFill>
+  );
+};
+
+// Diagramma: "Nomi: 42" ko'rinishidagi qatorlardan animatsiyali ustunlar, eng kattasi ajratiladi
+const Chart: React.FC<{ s: StudyScene; c: C }> = ({ s, c }) => {
+  const { u, sp, portrait } = useS();
+  const rows = (s.items ?? []).map((it) => { const m = String(it).match(/^(.*?)[:—–-]\s*(-?[\d.,]+)\s*(.*)$/); return m ? { label: m[1].trim(), v: Number(m[2].replace(",", ".")), unit: m[3].trim() } : null; }).filter(Boolean).slice(0, 6) as { label: string; v: number; unit: string }[];
+  const max = Math.max(1, ...rows.map((r) => Math.abs(r.v)));
+  const top = rows.reduce((a, r, i) => (r.v > rows[a].v ? i : a), 0);
+  return (
+    <AbsoluteFill style={{ padding: "6% 8%", justifyContent: "center" }}>
+      <div style={{ opacity: sp(0) }}><Chip c={c} u={u}>Raqamlarda</Chip></div>
+      <div style={{ height: u * 1.6 }} /><Heading text={s.title} c={c} size={u * 5.2} delay={2} />
+      <div style={{ marginTop: u * 3.4, display: "flex", alignItems: "flex-end", gap: u * (portrait ? 1.5 : 2.6), height: u * (portrait ? 40 : 34) }}>
+        {rows.map((r, i) => {
+          const p = sp(10 + i * 6, 18);
+          const hgt = (Math.abs(r.v) / max) * 100 * p;
+          return <div key={i} style={{ flex: 1, height: "100%", display: "flex", flexDirection: "column", justifyContent: "flex-end", alignItems: "center", gap: u }}>
+            <div style={{ fontSize: u * 3, fontWeight: 900, color: i === top ? c.ac : c.fg, opacity: p }}>{Number.isInteger(r.v) ? Math.round(r.v * p) : (r.v * p).toFixed(1)}{r.unit ? <span style={{ fontSize: u * 1.8, color: c.muted }}> {r.unit}</span> : null}</div>
+            <div style={{ width: "100%", height: `${hgt}%`, borderRadius: `${u * 1.2}px ${u * 1.2}px 0 0`, background: i === top ? c.ac : `${c.fg}33` }} />
+            <div style={{ fontSize: u * 2.2, color: c.fg, textAlign: "center", minHeight: u * 5, opacity: p }}>{r.label}</div>
+          </div>;
+        })}
+      </div>
+      {s.text ? <div style={{ marginTop: u * 2, fontSize: u * 2.6, color: c.muted, opacity: sp(30) }}>{s.text}</div> : null}
+    </AbsoluteFill>
+  );
+};
+
+// Tushunchalar xaritasi: markazda asosiy tushuncha, atrofida bog'liq g'oyalar chiziqlar bilan
+const Diagram: React.FC<{ s: StudyScene; c: C }> = ({ s, c }) => {
+  const { u, sp, width, height } = { ...useS(), ...useVideoConfig() };
+  const items = (s.items ?? []).slice(0, 6);
+  const cx = width / 2, cy = height * 0.56, R = Math.min(width, height) * 0.3;
+  const core = sp(4);
+  return (
+    <AbsoluteFill>
+      <div style={{ position: "absolute", left: "6%", top: "6%", right: "6%" }}>
+        <div style={{ opacity: sp(0) }}><Chip c={c} u={u}>Tushunchalar xaritasi</Chip></div>
+        <div style={{ height: u * 1.4 }} /><Heading text={s.title} c={c} size={u * 4.8} delay={2} />
+      </div>
+      <svg width={width} height={height} style={{ position: "absolute", inset: 0 }}>
+        {items.map((_, i) => {
+          const a = (i / items.length) * Math.PI * 2 - Math.PI / 2, p = sp(12 + i * 6);
+          const x = cx + Math.cos(a) * R * 1.25 * p, y = cy + Math.sin(a) * R * 0.78 * p;
+          return <line key={i} x1={cx} y1={cy} x2={x} y2={y} stroke={c.ac} strokeOpacity={0.55} strokeWidth={u * 0.35} strokeDasharray={`${u * 1.2} ${u * 0.8}`} />;
+        })}
+      </svg>
+      <div style={{ position: "absolute", left: cx, top: cy, transform: `translate(-50%,-50%) scale(${0.6 + core * 0.4})`, opacity: core, padding: `${u * 2}px ${u * 3}px`, borderRadius: u * 3, background: c.ac, color: c.bg, fontWeight: 900, fontSize: u * 3.4, maxWidth: u * 34, textAlign: "center", boxShadow: `0 0 ${u * 6}px ${c.ac}66` }}>{s.text || s.title}</div>
+      {items.map((it, i) => {
+        const a = (i / items.length) * Math.PI * 2 - Math.PI / 2, p = sp(14 + i * 6);
+        return <div key={i} style={{ position: "absolute", left: cx + Math.cos(a) * R * 1.25, top: cy + Math.sin(a) * R * 0.78, transform: `translate(-50%,-50%) scale(${0.7 + p * 0.3})`, opacity: p, padding: `${u * 1.2}px ${u * 1.8}px`, borderRadius: u * 1.6, background: c.bg, border: `2px solid ${c.ac}`, color: c.fg, fontWeight: 700, fontSize: u * 2.4, maxWidth: u * 26, textAlign: "center" }}>{it}</div>;
+      })}
+    </AbsoluteFill>
+  );
+};
+
 const SceneView: React.FC<{ s: StudyScene; c: C; i: number; total: string; captions: boolean }> = ({ s: s0, c, i, total, captions }) => {
   let s = s0;
   const f = useCurrentFrame();
@@ -249,7 +331,8 @@ const SceneView: React.FC<{ s: StudyScene; c: C; i: number; total: string; capti
   const u = Math.min(width, height) / 100;
   const n = Math.round((s.duration ?? 6) * fps);
   const fade = interpolate(f, [0, 8, n - 8, n], [0, 1, 1, 0], clamp);
-  const t = ["flow", "cycle", "timeline"].includes(s.type) && (s.items?.length ?? 0) < 2 ? "concept" : s.type === "formula" && !s.formula ? "concept" : s.type;
+  const chartOk = (s.items ?? []).filter((it) => /[:—–-]\s*-?[\d.,]+/.test(String(it))).length >= 2;
+  const t = ["flow", "cycle", "timeline", "steps", "diagram"].includes(s.type) && (s.items?.length ?? 0) < 2 ? "concept" : s.type === "formula" && !s.formula ? "concept" : s.type === "chart" && !chartOk ? "concept" : s.type;
   s = t === s.type ? s : { ...s, type: t as StudyScene["type"] };
   const body = s.type === "intro" ? <Intro s={s} c={c} total={total} />
     : s.type === "formula" ? <Formula s={s} c={c} />
@@ -260,6 +343,9 @@ const SceneView: React.FC<{ s: StudyScene; c: C; i: number; total: string; capti
     : s.type === "example" ? <Example s={s} c={c} />
     : s.type === "quiz" ? <Quiz s={s} c={c} />
     : s.type === "summary" ? <Summary s={s} c={c} />
+    : s.type === "steps" ? <Steps s={s} c={c} />
+    : s.type === "chart" ? <Chart s={s} c={c} />
+    : s.type === "diagram" ? <Diagram s={s} c={c} />
     : <Concept s={s} c={c} />;
   // Subtitr: diktor matni so'zma-so'z
   const words = String(s.narration ?? "").split(/\s+/).filter(Boolean);

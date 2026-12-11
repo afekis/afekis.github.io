@@ -6,7 +6,7 @@ import {
 } from "./lib.ts";
 import { completeChain, completeJson, completeOnce, streamChain, parseJsonLoose, type Msg } from "./llm.ts";
 import { webImages } from "./webimages.ts";
-import { geminiTts, geminiTtsOnce, cloneSpeak, voiceStudioProbe } from "./voice.ts";
+import { geminiTts, geminiTtsOnce, cloneSpeak, voiceStudioProbe, pcmToWav } from "./voice.ts";
 import { webResearch, verifiedResearch, wikiSearch, searchStatus, searchProbe, type Source, type ResearchResult } from "./search.ts";
 
 const sse = (gen: (send: (o: unknown) => void) => Promise<void>) => {
@@ -837,6 +837,20 @@ async function studySteps(strong: boolean) {
   }
   return out;
 }
+
+/** Mavzu/javoblar imtihonga oidmi — rasmiy sayt va qo'shimcha izlash so'rovlari bilan. */
+const EXAMS: [RegExp, string, string][] = [
+  [/\bsat\b/i, "SAT", "satsuite.collegeboard.org"], [/\bielts\b/i, "IELTS", "ielts.org"], [/\btoefl\b/i, "TOEFL iBT", "ets.org"],
+  [/\bcefr\b|multilevel/i, "CEFR Multilevel (O'zbekiston)", "uzbmb.uz"], [/milliy sertifikat/i, "Milliy sertifikat (O'zbekiston)", "uzbmb.uz"],
+  [/\bdtm\b|abituriyent|oliygoh|\botm\b/i, "OTMga kirish test sinovlari (BMBA)", "uzbmb.uz"], [/\bhsk\b/i, "HSK", "chinesetest.cn"],
+  [/\bgre\b/i, "GRE", "ets.org"], [/\bgmat\b/i, "GMAT", "mba.com"], [/\bduolingo english/i, "Duolingo English Test", "englishtest.duolingo.com"],
+  [/\btopik\b/i, "TOPIK", "topik.go.kr"], [/\bjlpt\b/i, "JLPT", "jlpt.jp"], [/\bact\b/i, "ACT", "act.org"],
+];
+function examOf(topic: string, intake = "") {
+  for (const [re, name, site] of EXAMS) if (re.test(topic) || re.test(intake)) return { name, site };
+  return /imtihon|exam|olimpiada|test sinov/i.test(topic) ? { name: topic, site: "" } : null;
+}
+
 async function routeStudy(req: Request, uid: string) {
   const body = await req.json();
   const topic = String(body.topic ?? "").trim().slice(0, 300);
@@ -855,9 +869,15 @@ async function routeStudy(req: Request, uid: string) {
     const strong = modelAllowed("afeks-3.1-pro", pr.plan, pr.role);
     const school = ["1-4", "5-9", "10-11"].includes(d.level);
     const qp = await searchQueries(topic, uid, 3);
-    const rr: ResearchResult = await verifiedResearch({ question: topic, queries: qp.web, wiki: qp.wiki, urls: qp.urls, lang: "uz", wanted: 6, school, judge: judgeFor(uid) });
-    const src = rr.sources.slice(0, 6);
-    const words = Math.round(Math.min(1300, Math.max(350, d.minutes * 18)));
+    const ex = examOf(topic, d.intake);
+    if (ex) {
+      d.exam = ex;
+      // Imtihon haqida rasmiy ma'lumot birinchi navbatda: tuzilishi, vaqt, ball, ro'yxatdan o'tish
+      qp.web = [`${ex.name} test format sections timing scoring${ex.site ? " site:" + ex.site : ""}`, `${ex.name} exam structure number of questions score range`, `${ex.name} registration dates fee`, ...qp.web].slice(0, 6);
+    }
+    const rr: ResearchResult = await verifiedResearch({ question: ex ? `${ex.name}: imtihon tuzilishi, baholash va tayyorlanish — ${topic}` : topic, queries: qp.web, wiki: qp.wiki, urls: qp.urls, lang: "uz", wanted: ex ? 8 : 6, school, judge: judgeFor(uid) });
+    const src = rr.sources.slice(0, ex ? 8 : 6);
+    const words = Math.round(Math.min(ex ? 1700 : 1300, Math.max(ex ? 700 : 350, d.minutes * 18)));
     const r = await completeJson(await studySteps(strong), [
       { role: "system", content: `Siz tajribali o'qituvchi va ilmiy muharrirsiz. ${studyCtx(d)}
 Mavzu bo'yicha tushunarli o'quv maqolasi yozing (~${words} so'z). FAQAT JSON qaytaring:
@@ -866,7 +886,10 @@ QAT'IY QOIDALAR:
 - Har bir muhim fakt, raqam, sana yoki ta'rifdan keyin manba raqamini [n] ko'rinishida qo'ying — faqat quyidagi manbalarda AYNAN bor bo'lsa.
 - Manbalarda yo'q, lekin mavzuni tushuntirish uchun zarur bo'lgan fikr bo'lsa, uning oxiriga "(Manbada aniq tasdiqlanmadi)" deb yozing va "unverified" ro'yxatiga ham qo'shing. Raqam yoki sanani taxmin qilmang.
 - 3-5 bo'lim; asosiy tushunchalar, qoida/formulalar (bo'lsa) va kamida 2 ta hayotiy misol bo'lsin.
-- formulas — faqat mavzuda haqiqatan formula/qoida bo'lsa, aks holda bo'sh massiv.
+- formulas — faqat mavzuda haqiqatan formula/qoida bo'lsa, aks holda bo'sh massiv.${ex ? `
+- BU IMTIHON MAVZUSI (${ex.name}). BIRINCHI bo'lim "Imtihon haqida: tuzilishi va baholash" bo'lsin — bo'limlar (nomi, savollar soni, vaqti), umumiy davomiylik, ball shkalasi va har bo'lim balli, qanday hisoblanishi, (manbada bo'lsa) ro'yxatdan o'tish, narx, sanalar, ruxsat etilgan narsalar (kalkulyator va h.k.). Har raqam [n] bilan; manbada yo'q raqamni YOZMANG. Imtihon formati yaqinda o'zgargan bo'lsa (masalan raqamli formatga o'tish), eng yangisini yozing.
+- IKKINCHI bo'lim "Sizga mos tayyorlanish strategiyasi" — o'quvchining javoblaridagi muddat, hozirgi ball va maqsadga qarab aniq reja (haftasiga necha soat, qaysi bo'limga urg'u).
+- Qolgan bo'limlar — o'quvchi qiyin deb aytgan bo'lim bo'yicha chuqur, misollar bilan.` : ""}
 ${src.length ? "\nMANBALAR (o'qilgan va mavzuga mosligi tekshirilgan):\n" + sourcesBlock(src as Source[], 1600) : "\nISHONCHLI MANBA TOPILMADI: hech qanday [n] havola qo'ymang; umumiy bilimga asoslangan har bir muhim faktni \"(Manbada aniq tasdiqlanmadi)\" deb belgilang."}${notes ? "\n\nO'quvchining konspekti/TZ (shunga ham tayaning):\n" + notes : ""}` },
       { role: "user", content: `Mavzu: ${topic}` },
     ], { json: true, max_tokens: 7000, temperature: 0.4, timeout: 90_000 }, uid, "study", (j) => Array.isArray(j.sections) && j.sections.length > 0);
@@ -887,8 +910,149 @@ ${src.length ? "\nMANBALAR (o'qilgan va mavzuga mosligi tekshirilgan):\n" + sour
   }
 }
 
-const SCENE_TYPES = ["intro", "concept", "formula", "flow", "cycle", "compare", "timeline", "example", "quiz", "summary"];
+const SCENE_TYPES = ["intro", "concept", "formula", "flow", "cycle", "compare", "timeline", "example", "quiz", "summary", "steps", "chart", "diagram"];
 /** 2-bosqich: maqola asosida video dars ssenariysi + kurator savollari + 4 ta test (javoblar serverda yashirin). */
+
+/** Study diktori: butun dars ovozi bir necha bo'lakda (har bo'lak ≤ ~110 so'z) yaratiladi, bitta WAV qilib saqlanadi.
+ *  Har sahna davomiyligi haqiqiy ovoz uzunligidan hisoblanadi — video ovozdan orqada qolmaydi. Qayta ko'rishda keshdan. */
+async function routeStudyVoice(req: Request, uid: string) {
+  const body = await req.json();
+  const row = await ownLesson(body.id, uid);
+  if (!row?.data?.video) return json({ error: "Video dars hali tayyor emas" }, 404);
+  const d = row.data;
+  const voice = String(body.voice ?? "Kore").startsWith("clone:") ? "Kore" : String(body.voice ?? "Kore");
+  if (d.narration?.url && d.narration.voice === voice && d.narration.n === d.video.scenes.length) return json(d.narration);
+  const scenes: any[] = d.video.scenes;
+  const texts = scenes.map((s) => String(s.narration || s.text || s.title || "").replace(/\s+/g, " ").trim());
+  const words = texts.map((t) => Math.max(1, t.split(" ").filter(Boolean).length));
+  // bo'laklarga ajratish
+  const chunks: number[][] = [];
+  let cur: number[] = [], cw = 0;
+  texts.forEach((_, i) => { if (cur.length && (cw + words[i] > 170 || cur.length >= 4)) { chunks.push(cur); cur = []; cw = 0; } cur.push(i); cw += words[i]; });
+  if (cur.length) chunks.push(cur);
+  const models = ((await chain("tts")) as Step[]).map((x) => x.model).filter((m) => !isCool("tts:" + m));
+  if (!models.length) return json({ error: "AI ovoz limiti hozircha tugagan.", code: "tts_off" }, 503);
+  const res = await reserve(uid, "voice", 1, `study-voice:${row.id}:${voice}`);
+  if (!res.ok) return limitErr(res);
+  const pcms: Uint8Array[] = [];
+  const durs = new Array(scenes.length).fill(0);
+  const RATE = 24000, GAP = Math.round(RATE * 0.35) * 2; // sahnalar orasida 0.35 s sukunat
+  const deadline = Date.now() + 125_000;
+  try {
+    for (const ch of chunks) {
+      if (Date.now() > deadline) throw new Error("vaqt tugadi");
+      const text = ch.map((i) => texts[i]).join("\n\n");
+      let a: any = null, last = "";
+      for (const m of models.filter((x) => !isCool("tts:" + x))) {
+        try { a = await geminiTtsOnce(m, text, voice, "Say clearly and warmly, like a friendly teacher, at a natural steady pace", 45_000); break; }
+        catch (e) { last = errText(e); coolDown("tts:" + m, /timeout|aborted/i.test(last) ? "429" : last); }
+      }
+      if (!a) throw Object.assign(new Error(last || "TTS ishlamadi"), { code: "tts_off" });
+      const pcm = a.bytes.slice(44); // WAV sarlavhasiz (24 kHz, 16-bit, mono)
+      const sec = pcm.length / (RATE * 2);
+      const tw = ch.reduce((x, i) => x + words[i], 0);
+      ch.forEach((i) => { durs[i] = sec * (words[i] / tw); });
+      durs[ch[ch.length - 1]] += GAP / (RATE * 2);   // bo'lak oxiridagi qisqa sukunat oxirgi sahnaga qo'shiladi
+      pcms.push(pcm, new Uint8Array(GAP));
+    }
+    const total = pcms.reduce((x, p) => x + p.length, 0);
+    const all = new Uint8Array(total); let off = 0; for (const p of pcms) { all.set(p, off); off += p.length; }
+    const wav = pcmToWav(all, RATE);
+    const url = await uploadMedia(uid, wav, "audio/wav", "wav", "study-voice");
+    const narration = { url, voice, n: scenes.length, durations: durs.map((x) => Math.round(x * 100) / 100) };
+    d.narration = narration;
+    await db.from("study_lessons").update({ data: d, updated_at: new Date().toISOString() }).eq("id", row.id);
+    await settle(res);
+    return json(narration);
+  } catch (e) {
+    await release(res);
+    const m = errText(e);
+    await logGen({ user_id: uid, kind: "voice", provider: "gemini", model: "study-voice", status: "error", error: m });
+    return json({ error: (e as any).code === "tts_off" || /429|quota/i.test(m) ? "AI ovoz limiti hozircha tugagan — brauzer ovozi bilan davom etish mumkin." : "Diktor ovozi tayyorlanmadi: " + m.slice(0, 120), code: "tts_off" }, 503);
+  }
+}
+
+
+/** Imtihon (yoki maqsad) kunigacha o'quv reja: 3 haftagacha — kunma-kun, undan uzoq — haftama-hafta. Dars ichida saqlanadi. */
+async function routeStudyPlan(req: Request, uid: string) {
+  const body = await req.json();
+  const row = await ownLesson(body.id, uid);
+  if (!row) return json({ error: "Dars topilmadi" }, 404);
+  const d = row.data;
+  if (d.plan && !body.again) return json({ plan: d.plan });
+  const today = new Date().toISOString().slice(0, 10);
+  const date = String(body.date ?? "").match(/^\d{4}-\d{2}-\d{2}$/) ? String(body.date) : "";
+  const examInfo = (d.article?.sections ?? []).slice(0, 2).map((x: any) => `## ${x.heading}\n${x.body}`).join("\n\n").slice(0, 3500);
+  try {
+    const r = await completeJson(await studySteps(false), [
+      { role: "system", content: `Siz tajribali repetitor va o'quv rejalashtiruvchisiz. Bugun: ${today}. ${studyCtx(d)}
+${date ? `Imtihon (maqsad) sanasi: ${date}.` : "Imtihon sanasini o'quvchining javoblaridan aniqlang (masalan \"2-3 oydan keyin\" → bugundan 75 kun; \"1 oy ichida\" → 28 kun; aniq sana bo'lsa — o'sha). Aniqlab bo'lmasa — 8 hafta."}
+${examInfo ? "Imtihon haqida (maqoladan):\n" + examInfo : ""}
+FAQAT JSON: {"exam_date":"YYYY-MM-DD","days_left":45,"mode":"daily|weekly","summary":"1-2 gapli umumiy strategiya","items":[{"date":"YYYY-MM-DD (weekly'da hafta boshlanishi)","title":"o'sha kun/hafta mavzusi (Study darsi uchun aniq mavzu nomi, 3-8 so'z)","tasks":["aniq vazifa (masalan: 20 ta Math savol, 2 ta Reading passage, 1 ta to'liq mock test)"],"minutes":60,"type":"dars|mashq|mock|takrorlash|dam"}]}
+QOIDALAR: days_left ≤ 21 → mode=daily, har kun uchun item (oxirgi kun — yengil takrorlash); aks holda mode=weekly, har hafta uchun item (≤ 26). Har 1-2 haftada mock test; oxirgi hafta — takrorlash va to'liq mock. O'quvchi qiyin deb aytgan bo'limga ko'proq vaqt. Vazifalar o'lchanadigan bo'lsin (son, vaqt). minutes — o'quvchining kunlik vaqtiga mos.` },
+      { role: "user", content: `Mavzu: ${d.topic}` },
+    ], { json: true, max_tokens: 6000, temperature: 0.4, timeout: 80_000 }, uid, "study", (j) => Array.isArray(j.items) && j.items.length >= 2);
+    const P = r.json;
+    const plan = {
+      exam_date: String(P.exam_date ?? date ?? "").slice(0, 10), days_left: Number(P.days_left) || null, mode: P.mode === "daily" ? "daily" : "weekly",
+      summary: String(P.summary ?? "").slice(0, 400),
+      items: (P.items ?? []).slice(0, 60).map((x: any) => ({ date: String(x.date ?? "").slice(0, 10), title: String(x.title ?? "").slice(0, 90), tasks: (Array.isArray(x.tasks) ? x.tasks : []).slice(0, 5).map((t: any) => String(t).slice(0, 160)), minutes: Math.min(300, Math.max(10, Number(x.minutes) || 45)), type: String(x.type ?? "dars").slice(0, 20) })),
+      created: today,
+    };
+    d.plan = plan;
+    await db.from("study_lessons").update({ data: d, updated_at: new Date().toISOString() }).eq("id", row.id);
+    return json({ plan });
+  } catch (e) {
+    await logGen({ user_id: uid, kind: "study", status: "error", prompt: "plan: " + d.topic, error: errText(e) });
+    return json({ error: "Reja tuzilmadi — bir daqiqadan keyin qayta urinib ko'ring.", retry: true }, 502);
+  }
+}
+
+
+/** Speaking mashqi: AI imtihonchi (IELTS/TOEFL/CEFR uslubida) savol beradi, o'quvchi gapiradi (matnga aylantirilgan javob keladi),
+ *  har javobga qisqa izoh, oxirida ball va batafsil tahlil. Javob uzunligi va tezligi (so'z/daqiqa) ham hisobga olinadi. */
+async function routeStudySpeaking(req: Request, uid: string) {
+  const b = await req.json();
+  const row = await ownLesson(b.id, uid);
+  if (!row) return json({ error: "Dars topilmadi" }, 404);
+  const d = row.data;
+  const exam = d.exam?.name ?? (/ielts/i.test(d.topic) ? "IELTS" : /toefl/i.test(d.topic) ? "TOEFL" : /cefr|multilevel/i.test(d.topic) ? "CEFR Multilevel" : "IELTS");
+  const hist = (Array.isArray(b.history) ? b.history : []).slice(-14).map((x: any) => ({ q: String(x.q ?? "").slice(0, 500), a: String(x.a ?? "").slice(0, 2500), sec: Math.max(1, Number(x.sec) || 0) }));
+  const finish = !!b.finish || hist.length >= 11;
+  const fmt = exam.startsWith("IELTS") ? "IELTS Speaking: Part 1 (4-5 short questions on familiar topics: home, work/study, hobbies), Part 2 (one cue card: 'Describe a ...' with 3-4 bullet points; candidate speaks 1-2 minutes), Part 3 (4-5 deeper discussion questions linked to Part 2 topic). Band 0-9 by Fluency & Coherence, Lexical Resource, Grammatical Range & Accuracy, Pronunciation."
+    : exam.startsWith("TOEFL") ? "TOEFL iBT Speaking: 1 independent task (state and support an opinion, 45 s) then integrated-style questions; score 0-4 per task, total 0-30."
+    : "CEFR Multilevel (Uzbekistan) Speaking: Part 1 short personal questions, Part 1.2 picture comparison, Part 2 long turn about a topic, Part 3 argument (pros/cons); level A1-C1 and score.";
+  const transcript = hist.map((x: any, i: number) => `Q${i + 1}: ${x.q}\nA${i + 1} (${x.sec}s, ${Math.round(x.a.split(/\s+/).filter(Boolean).length / (x.sec / 60))} wpm): ${x.a || "(jim qoldi)"}`).join("\n\n");
+  try {
+    if (!finish) {
+      const r = await completeJson(await studySteps(false), [
+        { role: "system", content: `You are a certified ${exam} speaking examiner running a realistic mock test. Format: ${fmt}
+Ask exactly ONE next question following the official order (move to the next part when the current part has enough answers). Keep it natural; refer to the candidate's previous answer when appropriate. If the last answer was very short, you may ask a short follow-up ("Why?").
+Also give brief feedback on the LAST answer in UZBEK (1-2 sentences: one strength, one concrete fix — e.g. a better word/phrase or grammar correction quoting their words).
+Return ONLY JSON: {"part":"Part 1|Part 2|Part 3|...","question":"English question (for Part 2 include the full cue card with bullet points separated by \\n)","prep_seconds":0,"speak_seconds":40,"feedback_uz":"... or empty for the first question"}` },
+        { role: "user", content: transcript || "(Start the test: greet briefly and ask the first question.)" },
+      ], { json: true, max_tokens: 700, temperature: 0.6, timeout: 30_000 }, uid, "study", (j) => typeof j.question === "string" && j.question.length > 3);
+      const j = r.json;
+      return json({ part: String(j.part ?? ""), question: String(j.question), prep_seconds: Math.min(60, Number(j.prep_seconds) || 0), speak_seconds: Math.min(120, Math.max(20, Number(j.speak_seconds) || 40)), feedback: String(j.feedback_uz ?? "") });
+    }
+    const r = await completeJson(await studySteps(true), [
+      { role: "system", content: `You are a senior ${exam} speaking examiner. Format & criteria: ${fmt}
+Score this mock test fairly and strictly from the transcript (speech-to-text; ignore punctuation/capitalisation errors caused by transcription; pronunciation can only be estimated — say so). Use answer length and words-per-minute for fluency (natural ≈ 110-160 wpm; very short answers lower Fluency & Coherence).
+Return ONLY JSON, explanations in UZBEK:
+{"score":"6.5 (IELTS band) | 22/30 | B2","criteria":[{"name":"Fluency and Coherence","score":"6","comment_uz":"..."},{"name":"Lexical Resource","score":"6.5","comment_uz":"..."},{"name":"Grammatical Range and Accuracy","score":"6","comment_uz":"..."},{"name":"Pronunciation (taxminiy)","score":"6","comment_uz":"..."}],"strengths_uz":["..."],"mistakes":[{"said":"candidate's exact words","better":"corrected/better version","why_uz":"..."}],"better_answer":{"question":"one of the questions","answer":"a model band-higher answer in English (80-120 words)"},"next_steps_uz":["aniq mashq: ..."]}` },
+      { role: "user", content: transcript || "(empty)" },
+    ], { json: true, max_tokens: 3000, temperature: 0.3, timeout: 60_000 }, uid, "study", (j) => !!j.score && Array.isArray(j.criteria));
+    const R = r.json;
+    const prog = row.progress ?? {};
+    const tries = [...(prog.speaking ?? []), { at: new Date().toISOString(), score: String(R.score).slice(0, 40), n: hist.length }].slice(-20);
+    await db.from("study_lessons").update({ progress: { ...prog, speaking: tries } }).eq("id", row.id);
+    return json({ result: R, history: tries });
+  } catch (e) {
+    await logGen({ user_id: uid, kind: "study", status: "error", prompt: "speaking", error: errText(e) });
+    return json({ error: "Imtihonchi hozir javob bermadi — qayta urinib ko'ring.", retry: true }, 502);
+  }
+}
+
 async function routeStudyBuild(req: Request, uid: string) {
   const body = await req.json();
   const row = await ownLesson(body.id, uid);
@@ -896,38 +1060,40 @@ async function routeStudyBuild(req: Request, uid: string) {
   const d = row.data;
   if (d.video && d.curator && d.test) return json({ data: d });
   const tStart = Date.now();
-  const secs = Math.min(120, Math.max(60, Math.round(d.minutes * 2)));
+  const secs = Math.min(330, Math.max(180, Math.round(d.minutes * 5)));   // 3–5,5 daqiqalik video dars
   const art = [d.article.title, d.article.intro, ...d.article.sections.map((x: any) => `## ${x.heading}\n${x.body}`), "Formulalar: " + JSON.stringify(d.article.formulas ?? []), "Misollar: " + (d.article.examples ?? []).join(" | ")].join("\n\n").slice(0, 6500);
   let r: any;
   try {
   r = await completeJson(await studySteps(true), [
     { role: "system", content: `Siz o'quv video rejissyori va metodistsiz. ${studyCtx(d)}
 Quyidagi maqola asosida FAQAT JSON qaytaring:
-{"video":{"title":"...","scenes":[{"type":"intro|concept|formula|flow|cycle|compare|timeline|example|quiz|summary","title":"2-7 so'z","text":"1-2 qisqa gap","items":["2-6 so'zli band"],"formula":"faqat formula sahnasida","left":"compare chap ustun","right":"compare o'ng ustun","pairs":[["chap","o'ng"]],"answer":"faqat quiz: qisqa javob","narration":"diktor matni","duration":8,"source":"[n] faqat maqoladagi manba bo'lsa","broll":"English prompt for a short realistic AI video clip illustrating this scene, no text (faqat intro va example sahnalarida)"}]},
+{"video":{"title":"...","scenes":[{"type":"intro|concept|formula|flow|cycle|compare|timeline|example|steps|chart|diagram|quiz|summary","title":"2-7 so'z","text":"1-2 qisqa gap","items":["2-6 so'zli band (steps: yechim qatori; chart: \"Nomi: 42 birlik\")"],"formula":"faqat formula sahnasida","left":"compare chap ustun","right":"compare o'ng ustun","pairs":[["chap","o'ng"]],"answer":"faqat quiz: qisqa javob","narration":"diktor matni","duration":8,"source":"[n] faqat maqoladagi manba bo'lsa","broll":"English prompt for a short realistic AI video clip illustrating this scene, no text (faqat intro va example sahnalarida)"}]},
 "curator":{"questions":["chuqur savol 1 (nega/qanday — yodlab emas, tushunib javob beriladigan)","chuqur savol 2 (bog'liqlik yoki qo'llash)"],"explain_task":"mavzuni o'z so'zlaringiz bilan 3-6 gapda tushuntirish topshirig'i (nimalarni qamrab olish kerakligini ayting)"},
 "test":[{"type":"oddiy","q":"...","options":["A","B","C","D"],"answer":0,"why":"nega to'g'ri, boshqalari nega xato"},{"type":"vaziyatli","q":"real vaziyat tasviri + savol","options":[...],"answer":2,"why":"..."},{"type":"xato_topish","q":"Quyidagi fikr/yechimdagi xatoni toping: ...","options":[...],"answer":1,"why":"..."},{"type":"oddiy|vaziyatli|xato_topish","q":"...","options":[...],"answer":3,"why":"..."}]}
-VIDEO QOIDALARI: umumiy ~${secs} soniya (sahnalar duration yig'indisi), 7-11 sahna; birinchisi intro, oxirgisi summary, o'rtada kamida bitta quiz; murakkab joylarni flow/cycle/compare/formula bilan vizual tushuntiring; jarayon → flow yoki cycle; har sahnaga mos type tanlang.
-DIKTOR MATNI — darsning asosiy qismi: har sahnada 2-4 to'liq gap (15-35 so'z), ekrandagi narsani tushuntiradi, o'quvchiga murojaat qiladi; jami ~${Math.round(secs * 2.2)} so'z. Ravon o'zbekcha, formulani so'z bilan o'qing ("a kvadrat qo'shuv b kvadrat"), qisqartmalar so'z bilan.
+VIDEO QOIDALARI: umumiy ~${secs} soniya (3–5 daqiqa), 12-16 sahna. Video maqolaning hammasini qisqa-qisqa aytib chiqmasin — BITTA ENG MUHIM, aniq tushunchani tanlang (${d.intake ? "o'quvchining javoblaridagi zaif joyi va maqsadiga qarab" : "mavzuning yadrosi"}) va uni boshidan oxirigacha chuqur, bosqichma-bosqich tushuntiring:
+1) intro — nima o'rganamiz va nega kerak; 2) concept/diagram — tushunchaning mohiyati va bog'liq g'oyalar; 3) formula yoki flow — qoida/algoritm; 4) steps — KAMIDA BITTA to'liq ishlangan misol: items = yechim qatorlari (4-7 ta, har biri bitta amal), answer = yakuniy javob; 5) yana bitta steps yoki example — boshqa turdagi misol; 6) compare — ko'p uchraydigan xato va to'g'risi (pairs: ["Xato: ...","To'g'ri: ..."]); 7) chart — agar maqolada raqamlar bo'lsa (items: "Nomi: son birlik"); 8) quiz — 1-2 ta; 9) summary — 3-4 xulosa.
+Vizual xilma-xil bo'lsin: ketma-ket ikki sahna bir xil type bo'lmasin; kamida 6 xil type ishlating; diagram'da text = markaziy tushuncha, items = 4-6 bog'liq g'oya.
+DIKTOR MATNI — darsning asosiy qismi: har sahnada 3-5 to'liq gap (25-55 so'z), AYNAN ekrandagi narsani tushuntiradi ("ekranda ko'rib turganingizdek…", steps'da har qatorni nima uchun shunday qilganimizni aytadi), o'quvchiga "siz" deb murojaat qiladi; jami ~${Math.round(secs * 2.2)} so'z. Ravon o'zbekcha, formulani so'z bilan o'qing ("a kvadrat qo'shuv b kvadrat"), qisqartmalar so'z bilan.
 summary sahnasida items — 3-4 ta asosiy xulosa.
 TEST: aynan 4 ta savol; kamida bittadan oddiy, vaziyatli va xato_topish; to'g'ri javob o'rni har xil bo'lsin; faqat maqoladagi bilimga tayaning.` },
     { role: "user", content: art },
-  ], { json: true, max_tokens: 7000, temperature: 0.5, timeout: 90_000 }, uid, "study",
+  ], { json: true, max_tokens: 9500, temperature: 0.5, timeout: 90_000 }, uid, "study",
     (j) => (j.video?.scenes?.length ?? 0) >= 3 && (j.test?.length ?? 0) >= 4 && (j.curator?.questions?.length ?? 0) >= 2);
   } catch (e) {
     await logGen({ user_id: uid, kind: "study", status: "error", prompt: d.topic, error: errText(e) });
     return json({ error: "Video ssenariy tuzilmadi — modellar band. Bir daqiqadan keyin qayta urinib ko'ring.", stage: "study", retry: true }, 502);
   }
   const B: any = r.json;
-  const scenes = (B.video?.scenes ?? []).filter((x: any) => SCENE_TYPES.includes(x.type)).slice(0, 12).map((x: any) => ({ ...x, duration: Math.min(Math.max(Number(x.duration) || 8, 4), 20), items: Array.isArray(x.items) ? x.items.slice(0, 6).map(String) : undefined }));
+  const scenes = (B.video?.scenes ?? []).filter((x: any) => SCENE_TYPES.includes(x.type)).slice(0, 18).map((x: any) => ({ ...x, duration: Math.min(Math.max(Number(x.duration) || 8, 4), 30), items: Array.isArray(x.items) ? x.items.slice(0, 7).map(String) : undefined }));
   // Davomiylik diktor matniga moslanadi (~2,3 so'z/soniya): jim turib qoladigan uzun sahna bo'lmasin
-  const MIN: Record<string, number> = { intro: 5, quiz: 7, formula: 6, flow: 7, cycle: 7, summary: 6 };
+  const MIN: Record<string, number> = { intro: 5, quiz: 7, formula: 6, flow: 7, cycle: 7, summary: 6, steps: 10, chart: 7, diagram: 7 };
   scenes.forEach((x: any) => {
     const w = String(x.narration ?? "").split(/\s+/).filter(Boolean).length;
-    x.duration = Math.round(Math.min(18, Math.max(MIN[x.type] ?? 5, w / 2.3 + 1.5)) * 10) / 10;
+    x.duration = Math.round(Math.min(30, Math.max(MIN[x.type] ?? 5, w / 2.3 + 1.5)) * 10) / 10;
     if (x.type === "summary" && !(x.items?.length)) x.items = String(x.text ?? "").split(/(?<=[.!?])\s+/).filter(Boolean).slice(0, 4);
     if (x.formula) x.formula = String(x.formula).replace(/\^2/g, "²").replace(/\^3/g, "³").replace(/\*/g, "·");
     // sxema sahnasida band bo'lmasa — matndan ajratamiz, bo'lmasa oddiy tushuncha sahnasiga aylantiramiz
-    if (["flow", "cycle", "timeline"].includes(x.type) && !(x.items?.length >= 2)) {
+    if (["flow", "cycle", "timeline", "steps", "diagram"].includes(x.type) && !(x.items?.length >= 2)) {
       const parts = String(x.text ?? "").split(/\s*(?:→|->|;|,|\/)\s*/).map((t) => t.trim()).filter((t) => t.length > 1).slice(0, 6);
       if (parts.length >= 2) x.items = parts; else x.type = "concept";
     }
@@ -1613,6 +1779,9 @@ Deno.serve(async (req) => {
       if (route === "study-test") return await routeStudy(req, adm!.id);
       if (route === "intake-test") return await routeIntake(req, adm!.id);
       if (route === "study-build-test") return await routeStudyBuild(req, adm!.id);
+      if (route === "study-voice-test") return await routeStudyVoice(req, adm!.id);
+      if (route === "study-plan-test") return await routeStudyPlan(req, adm!.id);
+      if (route === "study-speaking-test") return await routeStudySpeaking(req, adm!.id);
       if (route === "study-rebuild-test") { // qotib qolgan darsni egasi nomidan qayta tuzish (javob mazmuni qaytarilmaydi)
         const b = await req.clone().json();
         const { data: L } = await db.from("study_lessons").select("user_id").eq("id", String(b.id ?? "")).single();
@@ -1666,6 +1835,9 @@ Deno.serve(async (req) => {
       case "study": return await routeStudy(req, user.id);
       case "intake": return await routeIntake(req, user.id);
       case "study-explain": return await routeStudyExplain(req, user.id);
+      case "study-voice": return await routeStudyVoice(req, user.id);
+      case "study-plan": return await routeStudyPlan(req, user.id);
+      case "study-speaking": return await routeStudySpeaking(req, user.id);
       case "study-build": return await routeStudyBuild(req, user.id);
       case "study-broll": return await routeStudyBroll(req, user.id);
       case "study-curator": return await routeStudyCurator(req, user.id);
