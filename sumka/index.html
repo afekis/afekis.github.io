@@ -508,7 +508,9 @@ function setTab(t){if(!document.getElementById('s-'+t))return;closeAll();tabNow=
   if(t==='search')setTimeout(()=>$('#q').focus({preventScroll:true}),250)}
 
 /* ===== ADMIN (baza bilan) ===== */
-let tab='prod',edit=null,aOrders=[],adminOk=false;
+let tab='prod',edit=null,aOrders=[],adminOk=false,SRC={};
+async function loadSrc(){if(!sb)return;const {data}=await sb.from('product_sources').select('*');SRC={};(data||[]).forEach(s=>SRC[s.product_id]=s)}
+const srcHtml=id=>{const s=SRC[id];return s?`<br><a class="note" href="${esc(s.url)}" target="_blank" rel="noopener">AliExpress ↗</a> <span class="note">tannarx ~${fmt(s.cost_uzs||0)}</span>`:''};
 function route(){const a=location.hash==='#admin';$('#app').classList.toggle('hidden',a);$('#admin').classList.toggle('hidden',!a);closeAll();if(a)renderAdmin();else setTab(tabNow);window.scrollTo(0,0)}
 $('#toShop').onclick=()=>{location.hash=''};
 window.addEventListener('hashchange',route);
@@ -530,12 +532,13 @@ async function renderAdmin(){
   const logged=!!session&&adminOk;
   $('#login').classList.toggle('hidden',logged);$('#adm').classList.toggle('hidden',!logged);$('#logout').classList.toggle('hidden',!session);
   if(!logged)return;const b=$('#aBody');b.onchange=null;b.onclick=null;
+  if(tab==='prod'||tab==='ord'){if(!Object.keys(SRC).length){await loadSrc();if(!Object.keys(SRC).length)SRC={_:1}}}
   if(tab==='prod'){
     if(edit)return renderForm();
     b.innerHTML=`<div class="tools" style="margin-top:0"><h2 style="font-size:28px">Mahsulotlar (${D.products.length})</h2><button class="btn" id="newP">+ Yangi mahsulot</button></div>
     <p class="note" style="margin-top:0">Narx, chegirma va belgilarni shu yerda o'zgartiring — darhol hamma mijozlarga ko'rinadi.</p>
     <table class="stack"><thead><tr><th>Rasm</th><th>Nomi</th><th>Narx (so'm)</th><th>Chegirma %</th><th>Haftalik</th><th>Bor</th><th></th></tr></thead><tbody>
-    ${D.products.map(p=>`<tr><td><img src="${esc(img0(p))}" alt=""></td><td><b>${esc(p.name)}</b><br><span class="note">${esc(p.cat)}</span></td>
+    ${D.products.map(p=>`<tr><td><img src="${esc(img0(p))}" alt=""></td><td><b>${esc(p.name)}</b><br><span class="note">${esc(p.cat)}</span>${srcHtml(p.id)}</td>
     <td><input class="inl" type="number" min="0" step="1000" value="${p.price}" data-f="price" data-id="${esc(p.id)}" aria-label="Narx"></td>
     <td><input class="inl s" type="number" min="0" max="90" value="${p.discount}" data-f="discount" data-id="${esc(p.id)}" aria-label="Chegirma"></td>
     <td><input type="checkbox" ${p.weekly?'checked':''} data-f="weekly" data-id="${esc(p.id)}" style="width:22px;height:22px" aria-label="Haftalik"></td>
@@ -568,7 +571,7 @@ async function renderAdmin(){
     b.innerHTML=`<div class="tools" style="margin-top:0"><h2 style="font-size:28px">Buyurtmalar (${aOrders.length})</h2><button class="btn alt" id="oRef">Yangilash</button></div>
     ${aOrders.length?`<table class="stack"><thead><tr><th>№</th><th>Sana</th><th>Mijoz</th><th>Mahsulotlar</th><th>Jami</th><th>Holat</th></tr></thead><tbody>${aOrders.map(o=>`<tr><td><b>${esc(o.id)}</b>${o.sent?'<br><span class="note">botga yuborildi ✓</span>':''}</td><td>${esc(new Date(o.created_at).toLocaleString('ru-RU'))}</td>
     <td>${esc(o.name)}<br><a href="tel:${esc(String(o.phone).replace(/[^\d+]/g,''))}">${esc(o.phone)}</a><br><span class="note">${esc(o.address)}</span>${o.note?`<br><span class="note">💬 ${esc(o.note)}</span>`:''}</td>
-    <td>${(o.items||[]).map(i=>`<div style="display:flex;gap:8px;align-items:center;margin:2px 0"><img src="${esc(img0(prod(i.pid)))}" alt="" style="width:40px;height:40px">${esc(i.name)} × ${Number(i.qty)||0}</div>`).join('')}</td><td class="n price">${fmt(o.total)}</td>
+    <td>${(o.items||[]).map(i=>`<div style="display:flex;gap:8px;align-items:center;margin:2px 0"><img src="${esc(img0(prod(i.pid)))}" alt="" style="width:40px;height:40px">${esc(i.name)} × ${Number(i.qty)||0}${SRC[i.pid]?` · <a href="${esc(SRC[i.pid].url)}" target="_blank" rel="noopener">AliExpress ↗</a>`:''}</div>`).join('')}</td><td class="n price">${fmt(o.total)}</td>
     <td><select class="inl" data-o="${esc(o.id)}">${ST.map(s=>`<option ${s===o.status?'selected':''}>${s}</option>`).join('')}</select></td></tr>`).join('')}</tbody></table>`:busy("Hali buyurtma yo'q.")}`;
     $('#oRef').onclick=()=>renderAdmin();
     b.onchange=async e=>{const id=e.target.dataset.o;if(!id)return;const {error}=await sb.from('orders').update({status:e.target.value}).eq('id',id);toast(error?'Xato: '+error.message:'Holat yangilandi')};
