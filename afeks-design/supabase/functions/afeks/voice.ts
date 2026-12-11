@@ -187,11 +187,56 @@ async function elevenClone(v: VoiceRow, text: string, speed: number): Promise<Au
   throw new Error(last);
 }
 
+
+/** Juda kichik MessagePack kodlovchi (Fish Audio references uchun: map, str, bin, array, son, bool, null). */
+function msgpack(v: unknown): Uint8Array {
+  const out: number[] = [];
+  const te = new TextEncoder();
+  const u = (n: number, bytes: number) => { for (let i = bytes - 1; i >= 0; i--) out.push((n / 2 ** (8 * i)) & 0xff); };
+  const enc = (x: any): void => {
+    if (x === null || x === undefined) out.push(0xc0);
+    else if (x === true) out.push(0xc3);
+    else if (x === false) out.push(0xc2);
+    else if (typeof x === "number") {
+      if (Number.isInteger(x) && x >= 0 && x < 2 ** 32) { if (x < 128) out.push(x); else if (x < 256) out.push(0xcc, x); else if (x < 65536) { out.push(0xcd); u(x, 2); } else { out.push(0xce); u(x, 4); } }
+      else { const b = new DataView(new ArrayBuffer(8)); b.setFloat64(0, x); out.push(0xcb, ...new Uint8Array(b.buffer)); }
+    } else if (typeof x === "string") {
+      const b = te.encode(x);
+      if (b.length < 32) out.push(0xa0 | b.length); else if (b.length < 256) out.push(0xd9, b.length); else if (b.length < 65536) { out.push(0xda); u(b.length, 2); } else { out.push(0xdb); u(b.length, 4); }
+      for (const c of b) out.push(c);
+    } else if (x instanceof Uint8Array) {
+      if (x.length < 256) out.push(0xc4, x.length); else if (x.length < 65536) { out.push(0xc5); u(x.length, 2); } else { out.push(0xc6); u(x.length, 4); }
+      for (let i = 0; i < x.length; i++) out.push(x[i]);
+    } else if (Array.isArray(x)) {
+      if (x.length < 16) out.push(0x90 | x.length); else { out.push(0xdc); u(x.length, 2); }
+      x.forEach(enc);
+    } else {
+      const ks = Object.keys(x).filter((k) => x[k] !== undefined);
+      if (ks.length < 16) out.push(0x80 | ks.length); else { out.push(0xde); u(ks.length, 2); }
+      for (const k of ks) { enc(k); enc(x[k]); }
+    }
+  };
+  enc(v);
+  return new Uint8Array(out);
+}
+
+/** Fish Audio: model yaratmasdan klon — namuna har so'rovda references orqali (MessagePack). */
+async function fishZeroShot(v: VoiceRow, text: string, speed: number): Promise<Audio> {
+  const key = env("FISH_API_KEY")!;
+  const audio = new Uint8Array(await (await refBlob(v.audio_url)).arrayBuffer());
+  if (audio.length > 8 * 1024 * 1024) throw new Error("namuna juda katta");
+  const body = msgpack({ text, format: "mp3", mp3_bitrate: 128, references: [{ audio, text: String(v.ref_text ?? "") }], normalize: true, latency: "normal", prosody: { speed: Math.min(1.5, Math.max(0.7, speed)), volume: 0 } });
+  const r = await fetch("https://api.fish.audio/v1/tts", { method: "POST", signal: AbortSignal.timeout(90_000), headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/msgpack" }, body: body as unknown as BodyInit });
+  if (!r.ok) throw new Error(`fish zero-shot ${r.status}: ${(await r.text()).slice(0, 160)}`);
+  return { bytes: new Uint8Array(await r.arrayBuffer()), mime: "audio/mpeg", engine: "fish", model: "s3-zero-shot" };
+}
+
 async function fishClone(v: VoiceRow, text: string, speed: number): Promise<Audio> {
   const key = env("FISH_API_KEY");
   if (!key) throw new Error("Fish Audio ulanmagan");
   if (isCool("voice:fish")) throw new Error("Fish Audio vaqtincha chetda");
   let mid = v.ext?.fish_model_id;
+  if (!mid && (v.ext?.fish_zero_shot || isCool("fish:models"))) return await fishZeroShot(v, text, speed);
   if (!mid) {
     const blob = await refBlob(v.audio_url);
     const fd = new FormData();
@@ -202,6 +247,7 @@ async function fishClone(v: VoiceRow, text: string, speed: number): Promise<Audi
     fd.append("enhance_audio_quality", "true");
     const r = await fetch("https://api.fish.audio/model", { method: "POST", headers: { Authorization: `Bearer ${key}` }, body: fd, signal: AbortSignal.timeout(60_000) });
     const t = await r.text();
+    if (r.status === 403 || r.status === 401) { coolDown("fish:models", "kvota tugagan"); await saveExt(v, { fish_zero_shot: true }); return await fishZeroShot(v, text, speed); }
     if (!r.ok) throw new Error(`fish model ${r.status}: ${t.slice(0, 160)}`);
     mid = JSON.parse(t)._id ?? JSON.parse(t).id;
     await saveExt(v, { fish_model_id: mid });
@@ -215,7 +261,7 @@ export async function fishTts(text: string, referenceId?: string, speed = 1, for
   if (!key) throw new Error("Fish Audio ulanmagan");
   const r = await fetch("https://api.fish.audio/v1/tts", {
     method: "POST", signal: AbortSignal.timeout(60_000),
-    headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json", model: "s1" },
+    headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
     body: JSON.stringify({ text, format, ...(format === "wav" ? { sample_rate: 24000 } : { mp3_bitrate: 128 }), ...(referenceId ? { reference_id: referenceId } : {}), prosody: { speed: Math.min(1.5, Math.max(0.7, speed)) } }),
   });
   if (!r.ok) throw new Error(`fish ${r.status}: ${(await r.text()).slice(0, 160)}`);
