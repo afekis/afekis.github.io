@@ -6,7 +6,7 @@ import {
 } from "./lib.ts";
 import { completeChain, completeJson, completeOnce, streamChain, parseJsonLoose, type Msg } from "./llm.ts";
 import { webImages } from "./webimages.ts";
-import { geminiTts, geminiTtsOnce, cloneSpeak, voiceStudioProbe, pcmToWav } from "./voice.ts";
+import { geminiTts, geminiTtsOnce, cloneSpeak, voiceStudioProbe, pcmToWav, fishTts, wavPcm } from "./voice.ts";
 import { webResearch, verifiedResearch, wikiSearch, searchStatus, searchProbe, type Source, type ResearchResult } from "./search.ts";
 
 const sse = (gen: (send: (o: unknown) => void) => Promise<void>) => {
@@ -931,7 +931,7 @@ async function routeStudyVoice(req: Request, uid: string) {
   texts.forEach((_, i) => { if (cur.length && (cw + words[i] > 170 || cur.length >= 4)) { chunks.push(cur); cur = []; cw = 0; } cur.push(i); cw += words[i]; });
   if (cur.length) chunks.push(cur);
   const models = ((await chain("tts")) as Step[]).map((x) => x.model).filter((m) => !isCool("tts:" + m));
-  if (!models.length) return json({ error: "AI ovoz limiti hozircha tugagan.", code: "tts_off" }, 503);
+  if (!models.length && !env("FISH_API_KEY")) return json({ error: "AI ovoz limiti hozircha tugagan.", code: "tts_off" }, 503);
   const res = await reserve(uid, "voice", 1, `study-voice:${row.id}:${voice}`);
   if (!res.ok) return limitErr(res);
   const pcms: Uint8Array[] = [];
@@ -947,8 +947,11 @@ async function routeStudyVoice(req: Request, uid: string) {
         try { a = await geminiTtsOnce(m, text, voice, "Say clearly and warmly, like a friendly teacher, at a natural steady pace", 45_000); break; }
         catch (e) { last = errText(e); coolDown("tts:" + m, /timeout|aborted/i.test(last) ? "429" : last); }
       }
+      if (!a && env("FISH_API_KEY") && !isCool("tts:fish")) { try { a = await fishTts(text, undefined, 1, "wav"); } catch (e) { last = errText(e); coolDown("tts:fish", last); } }
       if (!a) throw Object.assign(new Error(last || "TTS ishlamadi"), { code: "tts_off" });
-      const pcm = a.bytes.slice(44); // WAV sarlavhasiz (24 kHz, 16-bit, mono)
+      const w = wavPcm(a.bytes);
+      if (w.rate !== RATE) throw new Error(`kutilmagan chastota ${w.rate}`);
+      const pcm = w.pcm; // 24 kHz, 16-bit, mono
       const sec = pcm.length / (RATE * 2);
       const tw = ch.reduce((x, i) => x + words[i], 0);
       ch.forEach((i) => { durs[i] = sec * (words[i] / tw); });
@@ -1524,7 +1527,7 @@ async function routeTts(req: Request, uid: string) {
   const voice = String(body.voice ?? "Kore");
   // Limitga urilgan model bir muddat chetlab o'tiladi; javob 20 soniyadan oshmaydi (video render qotib qolmasin)
   const models = ((await chain("tts")) as Step[]).map((x) => x.model).filter((m) => !isCool("tts:" + m));
-  if (!models.length) return json({ error: "AI ovoz limiti hozircha tugagan. Birozdan keyin urinib ko'ring.", code: "tts_off" }, 503);
+  if (!models.length && !env("FISH_API_KEY")) return json({ error: "AI ovoz limiti hozircha tugagan. Birozdan keyin urinib ko'ring.", code: "tts_off" }, 503);
   let last = "";
   for (const model of models) {
     try {
@@ -1536,16 +1539,20 @@ async function routeTts(req: Request, uid: string) {
       await logGen({ user_id: uid, kind: "voice", provider: "gemini", model, status: "error", error: last });
     }
   }
+  if (env("FISH_API_KEY") && !isCool("tts:fish")) {
+    try { const a = await fishTts(text); return json({ audio_base64: bytesToB64(a.bytes), mime: a.mime }); }
+    catch (e) { last = errText(e); coolDown("tts:fish", last); }
+  }
   return json({ error: /429|quota/i.test(last) ? "AI ovoz limiti hozircha tugagan. Birozdan keyin urinib ko'ring." : "Ovoz yaratilmadi", code: "tts_off" }, 503);
 }
 
 /** Klonlangan ovozda gapirtirish (chat va video diktori uchun): VoiceStudio → Colab F5-TTS. */
 async function routeCloneTts(req: Request, uid: string) {
   const body = await req.json();
-  const { data: v } = await db.from("voices").select("audio_url,ref_text").eq("id", body.voice_id).eq("user_id", uid).single();
+  const { data: v } = await db.from("voices").select("id,name,audio_url,ref_text,ext").eq("id", body.voice_id).eq("user_id", uid).single();
   if (!v) return json({ error: "Ovoz namunasi topilmadi" }, 404);
   try {
-    const a = await cloneSpeak(v.audio_url, v.ref_text ?? "", String(body.text ?? "").slice(0, 1500), Number(body.speed ?? 1));
+    const a = await cloneSpeak(v, String(body.text ?? "").slice(0, 1500), Number(body.speed ?? 1));
     await logGen({ user_id: uid, kind: "voice", provider: a.engine, model: a.model, status: "ok" });
     return json({ audio_base64: bytesToB64(a.bytes), mime: a.mime });
   } catch (e) {
@@ -1566,10 +1573,10 @@ async function routeVoiceGen(req: Request, uid: string) {
   try {
     let a, label = voice;
     if (voice.startsWith("clone:")) {
-      const { data: v } = await db.from("voices").select("name,audio_url,ref_text").eq("id", voice.slice(6)).eq("user_id", uid).single();
+      const { data: v } = await db.from("voices").select("id,name,audio_url,ref_text,ext").eq("id", voice.slice(6)).eq("user_id", uid).single();
       if (!v) { await release(res); return json({ error: "Ovoz topilmadi" }, 404); }
       label = v.name;
-      a = await cloneSpeak(v.audio_url, v.ref_text ?? "", text, speed);
+      a = await cloneSpeak(v, text, speed);
     } else {
       const STY: Record<string, string> = { tabiiy: "", xotirjam: "Say calmly and warmly", quvnoq: "Say cheerfully and energetically", jiddiy: "Say in a serious, confident news-anchor tone", hikoya: "Narrate like an audiobook storyteller", sekin: "Say slowly and clearly" };
       const models = ((await chain("tts")) as Step[]).map((x) => x.model);

@@ -6,7 +6,7 @@ const MAX = 2500;
 const STYLES = [["tabiiy", "Tabiiy"], ["xotirjam", "Xotirjam"], ["quvnoq", "Quvnoq"], ["jiddiy", "Jiddiy (diktor)"], ["hikoya", "Hikoyachi"], ["sekin", "Sekin va aniq"]];
 const SCRIPT = "Assalomu alaykum! Men bugun o‘z ovozimni yozib olyapman. Bu matnni sekin va aniq o‘qiyman, shunda sun’iy intellekt ovozimni yaxshi o‘rganadi. Har bir so‘zni tiniq aytaman, ortiqcha shovqin bo‘lmasin. Rahmat va omad!";
 const TABS = [["tts", "Matndan nutq", "wave"], ["clone", "Ovoz klonlash", "mic"], ["voices", "Mening ovozlarim", "speaker"], ["history", "Tarix", "refresh"]];
-const cloneReady = () => !!(String(state.appSettings.voicestudio_url ?? "").trim() || String(state.appSettings.clone_url ?? "").trim());
+const cloneReady = () => !!(state.appSettings.clone_cloud || String(state.appSettings.voicestudio_url ?? "").trim() || String(state.appSettings.clone_url ?? "").trim());
 
 export async function voiceView(tab = "tts") {
   const view = shell("voice", "Ovoz studiyasi");

@@ -1,6 +1,6 @@
 // AFEKS Ovoz studiyasi: matndan nutq (Gemini TTS) va klon ovoz (VoiceStudio/OmniVoice → Colab F5-TTS zaxira).
 // VoiceStudio API versiyadan versiyaga o'zgarishi mumkin, shuning uchun yo'llar /openapi.json dan aniqlanadi.
-import { env, settings, errText, coolDown, isCool, b64ToBytes } from "./lib.ts";
+import { env, settings, errText, coolDown, isCool, b64ToBytes, db } from "./lib.ts";
 
 export type Audio = { bytes: Uint8Array; mime: string; engine: string; model: string };
 const TUNNEL = { "bypass-tunnel-reminder": "true" };
@@ -22,7 +22,24 @@ export async function geminiTts(models: string[], text: string, voice: string, s
     try { return await geminiTtsOnce(model, text, voice, style, 60_000); }
     catch (e) { last = errText(e); coolDown("tts:" + model, last); }
   }
+  // Gemini limiti tugasa — Fish Audio standart ovozi
+  if (env("FISH_API_KEY") && !isCool("tts:fish")) { try { return await fishTts(text); } catch (e) { last = errText(e); coolDown("tts:fish", last); } }
   throw new Error(last || "AI ovoz limiti hozircha tugagan");
+}
+
+/** WAV fayldan PCM va chastotani ajratadi ("data" bo'lagini qidiradi — sarlavha 44 baytdan uzun bo'lishi mumkin). */
+export function wavPcm(b: Uint8Array): { pcm: Uint8Array; rate: number } {
+  const v = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  const tag = (o: number) => String.fromCharCode(b[o], b[o + 1], b[o + 2], b[o + 3]);
+  if (tag(0) !== "RIFF") throw new Error("WAV emas");
+  let o = 12, rate = 24000;
+  while (o + 8 <= b.length) {
+    const id = tag(o), size = v.getUint32(o + 4, true);
+    if (id === "fmt ") rate = v.getUint32(o + 12, true);
+    if (id === "data") return { pcm: b.slice(o + 8, Math.min(b.length, o + 8 + size)), rate };
+    o += 8 + size + (size % 2);
+  }
+  throw new Error("WAV data yo'q");
 }
 
 export async function geminiTtsOnce(model: string, text: string, voice: string, style: string | undefined, timeout: number): Promise<Audio> {
@@ -126,21 +143,123 @@ async function colabClone(refUrl: string, refText: string, text: string, speed: 
   return { bytes: new Uint8Array(await r.arrayBuffer()), mime: r.headers.get("content-type") ?? "audio/wav", engine: "colab", model: "f5-tts" };
 }
 
-export async function cloneReady() {
-  const s = await settings();
-  return !!(String(s.voicestudio_url ?? "").trim() || String(s.clone_url ?? "").trim());
+
+// ---------------------------------------------------------------- Bulutli klon: ElevenLabs va Fish Audio
+// Har bir ovoz bir marta xizmatga ro'yxatdan o'tkaziladi (voice_id / model id voices.ext ga saqlanadi), keyin darhol gapiradi.
+export type VoiceRow = { id: string; audio_url: string; ref_text?: string | null; name?: string; ext?: Record<string, any> | null };
+async function saveExt(v: VoiceRow, patch: Record<string, any>) {
+  v.ext = { ...(v.ext ?? {}), ...patch };
+  await db.from("voices").update({ ext: v.ext }).eq("id", v.id);
+}
+async function refBlob(url: string) {
+  const r = await fetch(url, { signal: AbortSignal.timeout(20_000) });
+  if (!r.ok) throw new Error("namuna yuklanmadi");
+  return await r.blob();
+}
+const fname = (b: Blob) => /mpeg|mp3/.test(b.type) ? "ref.mp3" : /mp4|m4a|aac/.test(b.type) ? "ref.m4a" : /webm/.test(b.type) ? "ref.webm" : "ref.wav";
+
+async function elevenClone(v: VoiceRow, text: string, speed: number): Promise<Audio> {
+  const key = env("ELEVENLABS_API_KEY");
+  if (!key) throw new Error("ElevenLabs ulanmagan");
+  if (isCool("voice:el")) throw new Error("ElevenLabs vaqtincha chetda");
+  let vid = v.ext?.el_voice_id;
+  if (!vid) {
+    const fd = new FormData();
+    fd.append("name", `AFEKS ${String(v.name ?? v.id).slice(0, 40)}`);
+    fd.append("remove_background_noise", "true");
+    fd.append("files", await refBlob(v.audio_url), "ref.mp3");
+    const r = await fetch("https://api.elevenlabs.io/v1/voices/add", { method: "POST", headers: { "xi-api-key": key }, body: fd, signal: AbortSignal.timeout(60_000) });
+    const t = await r.text();
+    if (!r.ok) throw new Error(`elevenlabs clone ${r.status}: ${t.slice(0, 160)}`);
+    vid = JSON.parse(t).voice_id;
+    await saveExt(v, { el_voice_id: vid });
+  }
+  let last = "";
+  for (const model of ["eleven_v3", "eleven_multilingual_v2"]) {
+    const r = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${vid}?output_format=mp3_44100_128`, {
+      method: "POST", signal: AbortSignal.timeout(60_000), headers: { "xi-api-key": key, "Content-Type": "application/json", accept: "audio/mpeg" },
+      body: JSON.stringify({ text, model_id: model, voice_settings: { stability: 0.5, similarity_boost: 0.85, speed: Math.min(1.2, Math.max(0.7, speed)) } }),
+    });
+    if (r.ok) return { bytes: new Uint8Array(await r.arrayBuffer()), mime: "audio/mpeg", engine: "elevenlabs", model };
+    last = `elevenlabs ${r.status}: ${(await r.text()).slice(0, 160)}`;
+    if (r.status === 401 || r.status === 402 || r.status === 429) break;
+  }
+  throw new Error(last);
 }
 
-/** Klon ovozda gapirtirish: VoiceStudio → Colab F5. Ikkalasi ham ishlamasa — tushunarli xato. */
-export async function cloneSpeak(refUrl: string, refText: string, text: string, speed = 1): Promise<Audio> {
+async function fishClone(v: VoiceRow, text: string, speed: number): Promise<Audio> {
+  const key = env("FISH_API_KEY");
+  if (!key) throw new Error("Fish Audio ulanmagan");
+  if (isCool("voice:fish")) throw new Error("Fish Audio vaqtincha chetda");
+  let mid = v.ext?.fish_model_id;
+  if (!mid) {
+    const blob = await refBlob(v.audio_url);
+    const fd = new FormData();
+    fd.append("type", "tts"); fd.append("train_mode", "fast"); fd.append("visibility", "private");
+    fd.append("title", `AFEKS ${String(v.name ?? v.id).slice(0, 40)}`);
+    fd.append("voices", blob, fname(blob));
+    if (v.ref_text) fd.append("texts", String(v.ref_text));
+    fd.append("enhance_audio_quality", "true");
+    const r = await fetch("https://api.fish.audio/model", { method: "POST", headers: { Authorization: `Bearer ${key}` }, body: fd, signal: AbortSignal.timeout(60_000) });
+    const t = await r.text();
+    if (!r.ok) throw new Error(`fish model ${r.status}: ${t.slice(0, 160)}`);
+    mid = JSON.parse(t)._id ?? JSON.parse(t).id;
+    await saveExt(v, { fish_model_id: mid });
+  }
+  return await fishTts(text, mid, speed);
+}
+
+/** Fish Audio TTS: reference_id bo'lsa — klon ovoz, bo'lmasa — standart ovoz. */
+export async function fishTts(text: string, referenceId?: string, speed = 1, format: "mp3" | "wav" = "mp3"): Promise<Audio> {
+  const key = env("FISH_API_KEY");
+  if (!key) throw new Error("Fish Audio ulanmagan");
+  const r = await fetch("https://api.fish.audio/v1/tts", {
+    method: "POST", signal: AbortSignal.timeout(60_000),
+    headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json", model: "s1" },
+    body: JSON.stringify({ text, format, ...(format === "wav" ? { sample_rate: 24000 } : { mp3_bitrate: 128 }), ...(referenceId ? { reference_id: referenceId } : {}), prosody: { speed: Math.min(1.5, Math.max(0.7, speed)) } }),
+  });
+  if (!r.ok) throw new Error(`fish ${r.status}: ${(await r.text()).slice(0, 160)}`);
+  return { bytes: new Uint8Array(await r.arrayBuffer()), mime: format === "wav" ? "audio/wav" : "audio/mpeg", engine: "fish", model: "s1" };
+}
+
+/** Qwen3-TTS (ochiq kod) — Colab GPU serverimizdagi /tts_clone orqali. Qo'llab-quvvatlaydigan tillar: zh, en, ja, ko, de, fr, ru, pt, es, it. */
+async function qwenClone(v: VoiceRow, text: string, speed: number, deadline: number): Promise<Audio> {
+  const s = await settings();
+  const base = String(s.colab_url ?? "").trim().replace(/\/$/, "");
+  if (!base) throw new Error("Qwen (Colab GPU) ulanmagan");
+  if (isCool("voice:qwen")) throw new Error("Qwen vaqtincha chetda");
+  const r = await fetch(`${base}/tts_clone`, {
+    method: "POST", signal: AbortSignal.timeout(Math.max(10_000, deadline - Date.now())),
+    headers: { "Content-Type": "application/json", ...TUNNEL, ...(env("COLAB_KEY") ? { "X-Colab-Key": env("COLAB_KEY")! } : {}) },
+    body: JSON.stringify({ ref_audio_url: v.audio_url, ref_text: v.ref_text ?? "", text, speed, engine: "qwen3-tts" }),
+  });
+  if (!r.ok) throw new Error(`qwen ${r.status}: ${(await r.text()).slice(0, 160)}`);
+  return { bytes: new Uint8Array(await r.arrayBuffer()), mime: r.headers.get("content-type") ?? "audio/wav", engine: "qwen", model: "qwen3-tts-0.6b" };
+}
+
+export async function cloneReady() {
+  const s = await settings();
+  return !!(env("ELEVENLABS_API_KEY") || env("FISH_API_KEY") || String(s.voicestudio_url ?? "").trim() || String(s.clone_url ?? "").trim() || String(s.colab_url ?? "").trim());
+}
+
+/** Klon ovozda gapirtirish. Tartib: ElevenLabs → Fish Audio → Qwen3-TTS (Colab) → VoiceStudio → Colab F5-TTS. */
+export async function cloneSpeak(v: VoiceRow, text: string, speed = 1): Promise<Audio> {
   const deadline = Date.now() + 125_000;
   const errs: string[] = [];
-  for (const [key, fn] of [["voice:vs", voiceStudioClone], ["voice:colab", colabClone]] as const) {
-    try { return await fn(refUrl, refText, text, speed, deadline); }
+  const steps: [string, () => Promise<Audio>][] = [
+    ["voice:el", () => elevenClone(v, text, speed)],
+    ["voice:fish", () => fishClone(v, text, speed)],
+    ["voice:qwen", () => qwenClone(v, text, speed, deadline)],
+    ["voice:vs", () => voiceStudioClone(v.audio_url, v.ref_text ?? "", text, speed, deadline)],
+    ["voice:colab", () => colabClone(v.audio_url, v.ref_text ?? "", text, speed, deadline)],
+  ];
+  for (const [key, fn] of steps) {
+    if (Date.now() > deadline - 8000) break;
+    try { return await fn(); }
     catch (e) {
       const m = errText(e); errs.push(m);
-      if (!/ulanmagan|chetda/.test(m)) coolDown(key, /50\d|530|Tunnel|ECONN|fetch|timed out|kechikdi/i.test(m) ? "Tunnel Unavailable" : m);
+      if (!/ulanmagan|chetda/.test(m)) coolDown(key, /401|402|403|missing_permission|quota|credit/i.test(m) ? "kvota tugagan" : /50\d|530|Tunnel|ECONN|fetch|timed out|kechikdi/i.test(m) ? "Tunnel Unavailable" : m);
     }
   }
-  throw Object.assign(new Error("Klon ovoz serveri hozir ishlamayapti. " + errs.join(" | ").slice(0, 300)), { code: "clone_off" });
+  throw Object.assign(new Error("Klon ovoz serveri hozir ishlamayapti. " + errs.join(" | ").slice(0, 400)), { code: "clone_off" });
 }

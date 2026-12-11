@@ -11,6 +11,8 @@ Endpointlar (X-Colab-Key = COLAB_KEY):
   POST /image   {prompt,width,height}  -> image/png              (sinxron, 2–15 s)
   POST /generate {prompt,image_url,duration,aspect} -> {"id"}   (asinxron)
   GET  /result/{id}                    -> {"status"} yoki video/mp4 (X-Seconds sarlavhasi bilan)
+  POST /tts_clone {ref_audio_url,ref_text,text,language} -> audio/wav   (Qwen3-TTS-12Hz-0.6B-Base, 3 soniyalik namunadan klon)
+       Tillar: Chinese, English, Japanese, Korean, German, French, Russian, Portuguese, Spanish, Italian (o'zbek rasman yo'q)
 """
 import gc, io, os, threading, time, traceback, urllib.request, uuid
 from collections import OrderedDict
@@ -166,11 +168,65 @@ class VidReq(BaseModel):
     aspect: str = "16:9"
 
 
+# ---------------------------------------------------------------- Qwen3-TTS (ovoz klonlash)
+QWEN_ID = os.environ.get("QWEN_TTS_MODEL", "Qwen/Qwen3-TTS-12Hz-0.6B-Base")
+_qwen_prompts: "OrderedDict[str, object]" = OrderedDict()
+
+
+def qwen_model():
+    if "qwen" in _pipes:
+        return _pipes["qwen"]
+    if not BIG:
+        free_gpu("qwen")
+    from qwen_tts import Qwen3TTSModel  # pip install qwen-tts
+    _pipes["qwen"] = Qwen3TTSModel.from_pretrained(QWEN_ID, device_map="cuda:0" if torch.cuda.is_available() else "cpu", dtype=DTYPE)
+    return _pipes["qwen"]
+
+
+class TtsReq(BaseModel):
+    ref_audio_url: str
+    ref_text: str = ""
+    text: str
+    language: str = "Auto"
+    speed: float = 1.0
+
+
+@app.post("/tts_clone")
+def tts_clone(r: TtsReq, x_colab_key: str = Header(default="")):
+    auth(x_colab_key)
+    import soundfile as sf
+    with GPU_LOCK:
+        m = qwen_model()
+        key = r.ref_audio_url + "|" + r.ref_text[:200]
+        prompt = _qwen_prompts.get(key)
+        if prompt is None:
+            path = os.path.join(OUT, "ref_" + uuid.uuid4().hex[:8])
+            urllib.request.urlretrieve(r.ref_audio_url, path)
+            try:
+                prompt = m.create_voice_clone_prompt(ref_audio=path, ref_text=r.ref_text) if r.ref_text.strip() else m.create_voice_clone_prompt(ref_audio=path, x_vector_only_mode=True)
+            except TypeError:
+                prompt = m.create_voice_clone_prompt(ref_audio=path, ref_text=r.ref_text or None)
+            _qwen_prompts[key] = prompt
+            while len(_qwen_prompts) > 32:
+                _qwen_prompts.popitem(last=False)
+        langs = [r.language] if r.language and r.language != "Auto" else ["Auto", "English"]
+        last = None
+        for lang in langs:
+            try:
+                wavs, sr = m.generate_voice_clone(text=r.text[:2000], language=lang, voice_clone_prompt=prompt)
+                buf = io.BytesIO()
+                sf.write(buf, wavs[0], sr, format="WAV", subtype="PCM_16")
+                return Response(buf.getvalue(), media_type="audio/wav")
+            except Exception as e:  # til qo'llanmasa keyingisini sinaymiz
+                last = e
+        raise HTTPException(500, f"qwen: {last}")
+
+
 @app.get("/health")
 def health(x_colab_key: str = Header(default="")):
     auth(x_colab_key)
     return {"ok": True, "gpu": torch.cuda.get_device_name(0) if torch.cuda.is_available() else "cpu", "vram_gb": round(VRAM, 1),
-            "video_model": VIDEO_ID, "image_model": IMAGE_ID, "queue": len(QUEUE)}
+            "video_model": VIDEO_ID, "image_model": IMAGE_ID, "tts_model": QWEN_ID, "queue": len(QUEUE)}
 
 
 @app.post("/image")
