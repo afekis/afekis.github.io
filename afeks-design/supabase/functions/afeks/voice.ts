@@ -1,6 +1,6 @@
 // AFEKS Ovoz studiyasi: matndan nutq (Gemini TTS) va klon ovoz (VoiceStudio/OmniVoice → Colab F5-TTS zaxira).
 // VoiceStudio API versiyadan versiyaga o'zgarishi mumkin, shuning uchun yo'llar /openapi.json dan aniqlanadi.
-import { env, settings, errText, coolDown, isCool, b64ToBytes, db } from "./lib.ts";
+import { env, settings, errText, coolDown, isCool, b64ToBytes, db, uploadMedia, clearSettingsCache } from "./lib.ts";
 
 export type Audio = { bytes: Uint8Array; mime: string; engine: string; model: string };
 const TUNNEL = { "bypass-tunnel-reminder": "true" };
@@ -25,7 +25,8 @@ export async function geminiTts(models: string[], text: string, voice: string, s
     try { return await geminiTtsOnce(model, stripCues(text), voice, style, 60_000); }
     catch (e) { last = errText(e); coolDown("tts:" + model, last); }
   }
-  // Gemini limiti tugasa — Fish Audio standart ovozi
+  // Gemini limiti tugasa — shu ovozning soya namunasi bilan Fish, u ham bo'lmasa Fish standart ovozi
+  try { const sh = await shadowSpeak(voice, text); if (sh) return sh; } catch (e) { last = errText(e); }
   if (env("FISH_API_KEY") && !isCool("tts:fish")) { try { return await fishTts(text); } catch (e) { last = errText(e); coolDown("tts:fish", last); } }
   throw new Error(last || "AI ovoz limiti hozircha tugagan");
 }
@@ -291,15 +292,57 @@ function msgpack(v: unknown): Uint8Array {
 /** Fish Audio: model yaratmasdan klon — namuna har so'rovda references orqali (MessagePack). */
 /** S2.1-Pro: Fish'ning tavsiya etilgan modeli — [bracket] hissiyot belgilari, 83 til. */
 const FISH_MODEL = "s2.1-pro";
-async function fishZeroShot(v: VoiceRow, text: string, speed: number): Promise<Audio> {
+async function fishZeroShot(v: VoiceRow, text: string, speed: number, format: "mp3" | "wav" = "mp3"): Promise<Audio> {
   const key = env("FISH_API_KEY")!;
   const audio = new Uint8Array(await (await refBlob(v.audio_url)).arrayBuffer());
   if (audio.length > 8 * 1024 * 1024) throw new Error("namuna juda katta");
   await ensureRef(v);
-  const body = msgpack({ text: uzSpeakText(text), format: "mp3", mp3_bitrate: 192, references: [{ audio, text: String(v.ref_text ?? "") }], normalize: true, latency: "normal", temperature: 0.75, top_p: 0.8, chunk_length: 200, condition_on_previous_chunks: true, prosody: { speed: Math.min(1.5, Math.max(0.7, speed)), volume: 0 } });
+  const body = msgpack({ text: uzSpeakText(text), format, ...(format === "wav" ? { sample_rate: 24000 } : { mp3_bitrate: 192 }), references: [{ audio, text: String(v.ref_text ?? "") }], normalize: true, latency: "normal", temperature: 0.75, top_p: 0.8, chunk_length: 200, condition_on_previous_chunks: true, prosody: { speed: Math.min(1.5, Math.max(0.7, speed)), volume: 0 } });
   const r = await fetch("https://api.fish.audio/v1/tts", { method: "POST", signal: AbortSignal.timeout(90_000), headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/msgpack", model: FISH_MODEL }, body: body as unknown as BodyInit });
   if (!r.ok) throw new Error(`fish zero-shot ${r.status}: ${(await r.text()).slice(0, 160)}`);
-  return { bytes: new Uint8Array(await r.arrayBuffer()), mime: "audio/mpeg", engine: "fish", model: FISH_MODEL + "-zero-shot" };
+  return { bytes: new Uint8Array(await r.arrayBuffer()), mime: format === "wav" ? "audio/wav" : "audio/mpeg", engine: "fish", model: FISH_MODEL + "-zero-shot" };
+}
+
+// ---------------------------------------------------------------- Tayyor ovozlarning "soya" namunalari
+// Gemini limiti tugaganda tasodifiy Fish ovozi emas, AYNAN shu ovozga o'xshash ovoz chiqishi uchun:
+// har tayyor ovozdan (Kore, Charon…) Gemini'da yozilgan 10–15 s o'zbekcha namuna saqlanadi va Fish shu namuna bilan gapiradi.
+export const REF_TEXT = "Assalomu alaykum! Bugun siz bilan juda qiziqarli mavzuni o'rganamiz. Har bir qadamni oddiy misollar bilan tushuntiraman, shuning uchun hech narsadan xavotir olmang. Qani, boshladik!";
+export async function voiceRefs(): Promise<Record<string, { url: string; text: string }>> {
+  return ((await settings()).tts_refs ?? {}) as Record<string, { url: string; text: string }>;
+}
+export async function saveVoiceRef(voice: string, wav: Uint8Array, text: string) {
+  const url = await uploadMedia("system", wav, "audio/wav", "wav", "voice-refs");
+  const refs = { ...(await voiceRefs()), [voice]: { url, text } };
+  await db.from("app_settings").upsert({ key: "tts_refs", value: refs });
+  clearSettingsCache();
+  return url;
+}
+/** Tayyor ovozni (Gemini nomi) soya namunasi orqali Fish'da gapirtiradi. Namuna bo'lmasa — null. */
+export async function shadowSpeak(voice: string, text: string, format: "mp3" | "wav" = "mp3"): Promise<Audio | null> {
+  const ref = (await voiceRefs())[voice];
+  if (!ref?.url || !env("FISH_API_KEY") || isCool("tts:fish")) return null;
+  const v: VoiceRow = { id: "ref:" + voice, name: voice, audio_url: ref.url, ref_text: ref.text, ext: { ref_v: 3 } };
+  return await fishZeroShot(v, text, 1, format);
+}
+/** Diktor uchun 24 kHz WAV: klon → Fish (o'z namunasi bilan); tayyor ovoz → Gemini → shu ovozning soya namunasi → Fish standart. */
+export async function speakWav(voice: string, text: string, opts: { models: string[]; style?: string; tagged?: string; clone?: VoiceRow | null }): Promise<Audio> {
+  const tagged = opts.tagged ?? text;
+  if (opts.clone) {
+    if (!env("FISH_API_KEY")) throw new Error("Klon ovoz uchun Fish Audio ulanmagan");
+    return await fishZeroShot(opts.clone, tagged, 1, "wav");
+  }
+  let last = "";
+  for (const m of opts.models.filter((x) => !isCool("tts:" + x))) {
+    try {
+      const a = await geminiTtsOnce(m, text, voice, opts.style, 45_000);
+      // birinchi muvaffaqiyatli yozuvdan soya namuna olinmagan bo'lsa — keyinchalik zaxira uchun saqlab qo'yamiz
+      if (!(await voiceRefs())[voice]) { try { const g = await geminiTtsOnce(m, REF_TEXT, voice, "Say warmly and naturally, like a friendly teacher", 30_000); await saveVoiceRef(voice, g.bytes, REF_TEXT); } catch { /* keyingi safar */ } }
+      return a;
+    } catch (e) { last = errText(e); coolDown("tts:" + m, /timeout|aborted/i.test(last) ? "429" : last); }
+  }
+  try { const sh = await shadowSpeak(voice, tagged, "wav"); if (sh) return sh; } catch (e) { last = errText(e); }
+  if (env("FISH_API_KEY") && !isCool("tts:fish")) return await fishTts(tagged, undefined, 1, "wav");
+  throw Object.assign(new Error(last || "TTS ishlamadi"), { code: "tts_off" });
 }
 
 async function fishClone(v: VoiceRow, text: string, speed: number): Promise<Audio> {

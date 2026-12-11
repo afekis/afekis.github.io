@@ -997,3 +997,4 @@ h2:hover>.sec-redo,.sec-redo:focus-visible{opacity:1}
 .lock-ic>svg{width:34px;height:34px}
 .lock-ic span{position:absolute;right:-8px;bottom:-8px;width:30px;height:30px;border-radius:50%;display:grid;place-items:center;background:var(--accent);color:#06140b}
 .lock-ic span svg{width:16px;height:16px}
+.linklike{background:none;border:0;padding:0;color:var(--accent);text-decoration:underline;cursor:pointer;font:inherit}

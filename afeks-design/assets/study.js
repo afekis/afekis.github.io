@@ -1,6 +1,6 @@
 // AFEKS Study — shaxsiy mustaqil o'quv tizimi (5 bosqich): manbali maqola → Remotion video dars → AI kurator → test → natijalar tahlili.
 import { askIntake } from "./intake.js";
-import { h, icon, state, sb, toast, api, md, go, ago, myUsage, usageOf, Recorder, transcribe } from "./core.js";
+import { h, icon, state, sb, toast, api, md, go, ago, myUsage, usageOf, Recorder, transcribe, VOICES } from "./core.js";
 import { shell, needCredits } from "./shell.js";
 
 const LEVELS = [["1-4", "1–4 sinf"], ["5-9", "5–9 sinf"], ["10-11", "10–11 sinf"], ["talaba", "Talaba"], ["kattalar", "Kattalar"]];
@@ -353,25 +353,49 @@ async function lessonView(id) {
       holder.replaceChildren();
       player?.unmount?.();
       player = mountStudyPlayer(holder, props(), { onScene, onPause });
-      if (D().narration?.url) { audioUrl = D().narration.url; durations = D().narration.durations; player.update(props()); vstat.textContent = "Diktor ovozi ulangan."; }
+      if (D().narration?.url) { audioUrl = D().narration.url; durations = D().narration.durations; player.update(props()); vstat.textContent = `Diktor: ${D().narration.label ?? D().narration.voice}.`; }
     }).catch(() => holder.replaceChildren(h("p", { class: "muted" }, "Video pleyer yuklanmadi. Sahifani yangilang.")));
+    // Diktor tanlovi: tayyor ovozlar + o'z klon ovozlarim. Tanlov eslab qolinadi.
+    const savedVoice = () => { try { return localStorage.getItem("afeks-study-voice"); } catch { return null; } };
+    let voiceSel = D().narration?.voice || savedVoice() || state.settings.voice || "Kore";
+    const voicePick = h("select", { class: "pill-sel", "aria-label": "Diktor ovozi", onchange: (e) => {
+      voiceSel = e.target.value; try { localStorage.setItem("afeks-study-voice", voiceSel); } catch {}
+      const same = D().narration?.voice === voiceSel;
+      voiceBtn.lastChild.textContent = same ? "Qayta yozish" : "Shu ovozda yozish";
+      vstat.textContent = same ? "" : "Yangi diktor tanlandi — «Shu ovozda yozish»ni bosing.";
+    } });
+    const fillVoices = (clones = []) => {
+      voicePick.replaceChildren(
+        h("optgroup", { label: "Tayyor diktorlar" }, VOICES.map(([v, l]) => h("option", { value: v, selected: v === voiceSel }, l))),
+        clones.length ? h("optgroup", { label: "Mening ovozlarim (klon)" }, clones.map((c) => h("option", { value: "clone:" + c.id, selected: "clone:" + c.id === voiceSel }, "🎙 " + c.name))) : null);
+      if (![...voicePick.options].some((o) => o.value === voiceSel)) { voiceSel = "Kore"; voicePick.value = "Kore"; }
+    };
+    fillVoices();
+    sb.from("voices").select("id,name").eq("user_id", state.user.id).order("created_at", { ascending: false }).then(({ data }) => fillVoices(data ?? []));
+    const listen = h("button", { class: "btn ghost sm", type: "button", title: "Diktor ovozini tinglab ko‘rish", onclick: async () => {
+      listen.disabled = true;
+      try {
+        const r = await api(voiceSel.startsWith("clone:") ? "clone-tts" : "tts", voiceSel.startsWith("clone:") ? { voice_id: voiceSel.slice(6), text: "Salom! Men sizning diktoringizman. Darsni birga boshlaymizmi?" } : { text: "Salom! Men sizning diktoringizman. Darsni birga boshlaymizmi?", voice: voiceSel });
+        new Audio(`data:${r.mime};base64,${r.audio_base64}`).play();
+      } catch (e) { toast(e.message, "bad"); } finally { listen.disabled = false; }
+    } }, icon("play"), "Tinglash");
     const voiceBtn = h("button", { class: "btn", type: "button", onclick: async () => {
       voiceBtn.disabled = true;
       const steps = ["Diktor matni bo‘laklarga ajratilmoqda", "Ovoz yozilmoqda (AI diktor)", "Sahnalar ovozga moslanmoqda"];
       let k = 0; vstat.textContent = steps[0] + "… (30–90 soniya)";
       const tk = setInterval(() => { k = Math.min(steps.length - 1, k + 1); vstat.textContent = steps[k] + "…"; }, 15000);
       try {
-        const r = await api("study-voice", { id, voice: state.settings.voice });
+        const again = D().narration?.voice === voiceSel;
+        const r = await api("study-voice", { id, voice: voiceSel, again });
         row.data.narration = r; audioUrl = r.url; durations = r.durations; browserVoice = false;
         player?.update(props());
-        vstat.textContent = "Diktor ovozi qo‘shildi — videoni boshidan qo‘ying. Ovoz saqlandi, keyingi safar darhol ochiladi.";
+        voiceBtn.lastChild.textContent = "Qayta yozish";
+        vstat.textContent = `Diktor: ${r.label ?? voiceSel} — videoni boshidan qo‘ying. Ovoz saqlandi.`;
       } catch (e) {
-        if (e.code === "tts_off" && synth) {
-          browserVoice = true; audioUrl = null; durations = null; player?.update(props());
-          vstat.textContent = "AI ovoz limiti hozircha tugagan — brauzer ovozi bilan o‘qiladi (har sahna o‘z vaqtida). Keyinroq «Diktor ovozi»ni qayta bosing.";
-        } else vstat.textContent = e.message;
+        vstat.replaceChildren(h("span", {}, e.code === "tts_off" ? "AI diktor hozir band (limit). Birozdan keyin qayta urinib ko‘ring yoki klon ovozingizni tanlang. " : e.message + " "),
+          synth ? h("button", { class: "linklike", type: "button", onclick: () => { browserVoice = true; audioUrl = null; durations = null; player?.update(props()); vstat.textContent = "Brauzer ovozi yoqildi (sifati past, o‘zbek tilini yaxshi bilmaydi)."; } }, "Baribir brauzer ovozi bilan") : null);
       } finally { clearInterval(tk); voiceBtn.disabled = false; }
-    } }, icon("speaker"), "Diktor ovozi");
+    } }, icon("speaker"), h("span", {}, D().narration?.url ? (D().narration.voice === voiceSel ? "Qayta yozish" : "Shu ovozda yozish") : "Diktor ovozi"));
     const targets = V.scenes.map((s, i) => [s, i]).filter(([s]) => s.type === "intro" || s.type === "example").slice(0, 3);
     const brollBtn = h("button", { class: "btn", type: "button", title: "Wan va boshqa AI video modellari bilan sahnaga jonli lavha qo‘shadi (har biri 5 s video limitidan)", onclick: async () => {
       brollBtn.disabled = true;
@@ -403,7 +427,7 @@ async function lessonView(id) {
     } }, icon("download"), "MP4");
     return h("div", { class: "col" },
       holder,
-      h("div", { class: "row", style: { flexWrap: "wrap" } }, voiceBtn, targets.length ? brollBtn : null, mp4Btn, vstat),
+      h("div", { class: "row", style: { flexWrap: "wrap" } }, h("span", { class: "row", style: { gap: "6px" } }, icon("speaker"), voicePick, listen), voiceBtn, targets.length ? brollBtn : null, mp4Btn, vstat),
       h("details", { class: "study-script" }, h("summary", {}, `Ssenariy va vizual g‘oyalar (${V.scenes.length} sahna, ${Math.round(V.scenes.reduce((a, s) => a + s.duration, 0))} s)`),
         h("ol", {}, V.scenes.map((s) => h("li", {}, h("b", {}, `${s.title} `), h("small", { class: "muted" }, `· ${s.type} · ${s.duration} s`), s.narration ? h("div", {}, `Diktor: ${s.narration}`) : null, s.items?.length ? h("div", { class: "muted" }, `Ekranda: ${s.items.join(" → ")}`) : null, s.formula ? h("div", { class: "muted" }, `Formula: ${s.formula}`) : null)))),
       h("div", { class: "row" }, h("button", { class: "btn ghost", type: "button", onclick: () => { cur = 1; drawSteps(); draw(); } }, "Maqolaga qaytish"), h("span", { class: "spacer" }),

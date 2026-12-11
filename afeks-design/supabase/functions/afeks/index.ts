@@ -6,7 +6,7 @@ import {
 } from "./lib.ts";
 import { completeChain, completeJson, completeOnce, streamChain, parseJsonLoose, type Msg } from "./llm.ts";
 import { webImages } from "./webimages.ts";
-import { geminiTts, geminiTtsOnce, cloneSpeak, voiceStudioProbe, pcmToWav, fishTts, wavPcm, stripCues } from "./voice.ts";
+import { geminiTts, geminiTtsOnce, cloneSpeak, voiceStudioProbe, pcmToWav, fishTts, wavPcm, stripCues, speakWav, shadowSpeak, saveVoiceRef, voiceRefs, REF_TEXT, type VoiceRow } from "./voice.ts";
 import { webResearch, verifiedResearch, wikiSearch, searchStatus, searchProbe, type Source, type ResearchResult } from "./search.ts";
 
 const sse = (gen: (send: (o: unknown) => void) => Promise<void>) => {
@@ -920,8 +920,14 @@ async function routeStudyVoice(req: Request, uid: string) {
   const row = await ownLesson(body.id, uid);
   if (!row?.data?.video) return json({ error: "Video dars hali tayyor emas" }, 404);
   const d = row.data;
-  const voice = String(body.voice ?? "Kore").startsWith("clone:") ? "Kore" : String(body.voice ?? "Kore");
-  if (d.narration?.url && d.narration.voice === voice && d.narration.n === d.video.scenes.length) return json(d.narration);
+  // Diktor: tayyor ovoz (Kore, Charon…) yoki foydalanuvchining o'z klon ovozi
+  let voice = String(body.voice ?? "Kore").slice(0, 60);
+  let clone: VoiceRow | null = null;
+  if (voice.startsWith("clone:")) {
+    const { data: v } = await db.from("voices").select("id,name,audio_url,ref_text,ext").eq("id", voice.slice(6)).eq("user_id", uid).maybeSingle();
+    if (v) clone = v as VoiceRow; else voice = "Kore";
+  }
+  if (!body.again && d.narration?.url && d.narration.voice === voice && d.narration.n === d.video.scenes.length) return json(d.narration);
   const scenes: any[] = d.video.scenes;
   const texts = scenes.map((s) => String(s.narration || s.text || s.title || "").replace(/\s+/g, " ").trim());
   const words = texts.map((t) => Math.max(1, t.split(" ").filter(Boolean).length));
@@ -932,24 +938,20 @@ async function routeStudyVoice(req: Request, uid: string) {
   if (cur.length) chunks.push(cur);
   const models = ((await chain("tts")) as Step[]).map((x) => x.model).filter((m) => !isCool("tts:" + m));
   if (!models.length && !env("FISH_API_KEY")) return json({ error: "AI ovoz limiti hozircha tugagan.", code: "tts_off" }, 503);
-  const res = await reserve(uid, "voice", 1, `study-voice:${row.id}:${voice}`);
+  const res = await reserve(uid, "voice", 1, `study-voice:${row.id}:${voice}:${body.again ? Date.now() : ""}`);
   if (!res.ok) return limitErr(res);
   const pcms: Uint8Array[] = [];
   const durs = new Array(scenes.length).fill(0);
   const RATE = 24000, GAP = Math.round(RATE * 0.35) * 2; // sahnalar orasida 0.35 s sukunat
+  const engines = new Set<string>();
   const deadline = Date.now() + 125_000;
   try {
     for (const ch of chunks) {
       if (Date.now() > deadline) throw new Error("vaqt tugadi");
       const text = ch.map((i) => texts[i]).join("\n\n");
       const em = await emotionize(text, uid, "friendly teacher explaining a lesson");
-      let a: any = null, last = "";
-      for (const m of models.filter((x) => !isCool("tts:" + x))) {
-        try { a = await geminiTtsOnce(m, text, voice, `Say clearly and warmly, like a friendly teacher, at a natural steady pace. ${em.style}`.trim(), 45_000); break; }
-        catch (e) { last = errText(e); coolDown("tts:" + m, /timeout|aborted/i.test(last) ? "429" : last); }
-      }
-      if (!a && env("FISH_API_KEY") && !isCool("tts:fish")) { try { a = await fishTts(em.tagged, undefined, 1, "wav"); } catch (e) { last = errText(e); coolDown("tts:fish", last); } }
-      if (!a) throw Object.assign(new Error(last || "TTS ishlamadi"), { code: "tts_off" });
+      const a = await speakWav(voice, text, { models, clone, tagged: em.tagged, style: `Say clearly and warmly, like a friendly teacher, at a natural steady pace. ${em.style}`.trim() });
+      engines.add(a.engine);
       const w = wavPcm(a.bytes);
       if (w.rate !== RATE) throw new Error(`kutilmagan chastota ${w.rate}`);
       const pcm = w.pcm; // 24 kHz, 16-bit, mono
@@ -963,7 +965,7 @@ async function routeStudyVoice(req: Request, uid: string) {
     const all = new Uint8Array(total); let off = 0; for (const p of pcms) { all.set(p, off); off += p.length; }
     const wav = pcmToWav(all, RATE);
     const url = await uploadMedia(uid, wav, "audio/wav", "wav", "study-voice");
-    const narration = { url, voice, n: scenes.length, durations: durs.map((x) => Math.round(x * 100) / 100) };
+    const narration = { url, voice, label: clone?.name ?? voice, engine: [...engines].join("+"), n: scenes.length, durations: durs.map((x) => Math.round(x * 100) / 100) };
     d.narration = narration;
     await db.from("study_lessons").update({ data: d, updated_at: new Date().toISOString() }).eq("id", row.id);
     await settle(res);
@@ -1570,7 +1572,7 @@ async function routeTts(req: Request, uid: string) {
     }
   }
   if (env("FISH_API_KEY") && !isCool("tts:fish")) {
-    try { const a = await fishTts(em.tagged); return json({ audio_base64: bytesToB64(a.bytes), mime: a.mime }); }
+    try { const a = (await shadowSpeak(voice, em.tagged)) ?? await fishTts(em.tagged); return json({ audio_base64: bytesToB64(a.bytes), mime: a.mime }); }
     catch (e) { last = errText(e); coolDown("tts:fish", last); }
   }
   return json({ error: /429|quota/i.test(last) ? "AI ovoz limiti hozircha tugagan. Birozdan keyin urinib ko'ring." : "Ovoz yaratilmadi", code: "tts_off" }, 503);
@@ -1852,6 +1854,20 @@ Deno.serve(async (req) => {
         return json(out);
       }
       if (route === "voicestudio-probe") return json(await voiceStudioProbe());
+      if (route === "tts-refs-build") {
+        const b = await req.json().catch(() => ({}));
+        const out: Record<string, string> = {};
+        const models = ((await chain("tts")) as Step[]).map((x) => x.model);
+        const have = await voiceRefs();
+        for (const v of (b.voices ?? ["Kore", "Aoede", "Leda", "Zephyr", "Puck", "Charon", "Fenrir", "Orus"]) as string[]) {
+          if (have[v] && !b.force) { out[v] = "bor"; continue; }
+          let done = "";
+          for (const m of models) { try { const g = await geminiTtsOnce(m, REF_TEXT, v, "Say warmly and naturally, like a friendly teacher", 40_000); done = await saveVoiceRef(v, g.bytes, REF_TEXT); break; } catch (e) { done = "xato: " + errText(e).slice(0, 80); } }
+          out[v] = done;
+        }
+        return json(out);
+      }
+      if (route === "study-voice-test2") return await routeStudyVoice(req, adm!.id);
       if (route === "voice-gen-test") return await routeVoiceGen(req, adm!.id);
       if (route === "search-test") return json(await searchProbe(String((await req.json()).q ?? "Amir Temur")));
       if (route === "research-test") {
